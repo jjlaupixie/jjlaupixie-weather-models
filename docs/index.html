@@ -3,112 +3,385 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Weather Model Viewer</title>
+  <title>StormDeck — Weather Model Viewer</title>
   <style>
+    :root {
+      --bg: #11161d;
+      --panel: #1b222c;
+      --panel-alt: #242d3a;
+      --accent: #2b82d9;
+      --accent-hover: #3b93ec;
+      --text: #eef2f6;
+      --muted: #9aa7b8;
+      --border: #2e3948;
+    }
     * { box-sizing: border-box; }
     body {
-      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      background: #11161d; color: #f0f4f8; display: flex; flex-direction: column; min-height: 100vh;
+      margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden;
     }
-    .topbar {
-      display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
-      padding: 10px; background: #1c2430; border-bottom: 1px solid #2e3a4b;
+    /* Top Navbar */
+    .navbar {
+      height: 48px; background: #141921; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; padding: 0 14px; flex-shrink: 0;
     }
-    select, button {
-      background: #273242; color: #fff; border: 1px solid #3c4b61;
-      border-radius: 6px; padding: 10px 8px; font-size: 14px; width: 100%;
+    .brand { font-weight: 800; letter-spacing: 0.5px; font-size: 16px; color: #fff; }
+    .brand span { color: var(--accent); }
+    .tz-toggle { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+    .tz-btn {
+      background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
+      border-radius: 4px; padding: 4px 10px; cursor: pointer; font-size: 12px; font-weight: 600;
     }
-    .viewer {
-      flex: 1; display: flex; align-items: center; justify-content: center;
-      padding: 8px; overflow: hidden;
+    .tz-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+    /* Main Workspace */
+    .workspace { display: flex; flex: 1; overflow: hidden; }
+
+    /* Left Sidebar (Pivotal-style) */
+    .sidebar {
+      width: 300px; background: var(--panel); border-right: 1px solid var(--border);
+      display: flex; flex-direction: column; padding: 10px; gap: 10px; overflow-y: auto; flex-shrink: 0;
     }
-    .viewer img {
-      max-width: 100%; max-height: 75vh; border-radius: 6px;
-      box-shadow: 0 4px 16px rgba(0,0,0,0.4); background: #1c2430;
+    .field-row { display: grid; grid-template-columns: 60px 1fr; align-items: center; gap: 6px; }
+    .field-label { font-size: 12px; font-weight: 700; color: var(--muted); text-transform: uppercase; }
+    .pill-btn, select, .search-box {
+      width: 100%; background: var(--accent); color: #fff; border: none; border-radius: 4px;
+      padding: 8px 10px; font-size: 13px; font-weight: 700; cursor: pointer; text-align: center;
     }
-    .controls {
-      display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: center;
-      padding: 12px; background: #1c2430; border-top: 1px solid #2e3a4b;
+    select, .search-box {
+      background: var(--panel-alt); border: 1px solid var(--border); font-weight: 500; text-align: left; cursor: pointer;
     }
-    .controls button { padding: 10px 14px; font-weight: 600; cursor: pointer; }
-    .slider-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
-    input[type="range"] { width: 100%; }
+    .search-box { cursor: text; }
+    .run-row { display: grid; grid-template-columns: 32px 1fr 32px; gap: 4px; }
+    .icon-btn {
+      background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
+      border-radius: 4px; cursor: pointer; font-weight: 700; padding: 6px 0;
+    }
+    .valid-readout { font-size: 12px; color: #dce4ee; text-align: center; margin: 2px 0; font-weight: 600; }
+
+    /* Hour Grid */
+    .hour-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+    .hr-btn {
+      background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
+      border-radius: 3px; padding: 5px 0; font-size: 11px; font-weight: 600; cursor: pointer;
+    }
+    .hr-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+    /* Parameter Accordions */
+    .acc-group { border: 1px solid var(--border); border-radius: 4px; overflow: hidden; margin-bottom: 6px; }
+    .acc-head {
+      background: #203b5a; color: #fff; padding: 7px 10px; font-size: 12px; font-weight: 700;
+      cursor: pointer; display: flex; justify-content: space-between;
+    }
+    .acc-body { background: #181e26; display: flex; flex-direction: column; }
+    .acc-body.closed { display: none; }
+    .param-item {
+      padding: 7px 10px; font-size: 12.5px; color: #8bc2ff; cursor: pointer;
+      border-top: 1px solid #242c37; background: transparent; border-left: none; border-right: none; border-bottom: none; text-align: left;
+    }
+    .param-item:hover { background: #232d3b; }
+    .param-item.active { background: #2b82d933; color: #fff; font-weight: 700; border-left: 3px solid var(--accent); }
+
+    /* Map Stage */
+    .stage {
+      flex: 1; display: flex; flex-direction: column; background: var(--bg); overflow: hidden;
+    }
+    .map-wrap {
+      flex: 1; display: flex; align-items: center; justify-content: center; padding: 10px; overflow: hidden;
+    }
+    .map-wrap img {
+      max-width: 100%; max-height: 100%; border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,0.45);
+    }
+    .timeline {
+      height: 46px; background: var(--panel); border-top: 1px solid var(--border);
+      display: flex; align-items: center; gap: 10px; padding: 0 14px; flex-shrink: 0;
+    }
+    .timeline input[type="range"] { flex: 1; }
+
+    /* Model Picker Modal */
+    .modal-bg {
+      display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.72);
+      z-index: 100; align-items: center; justify-content: center; padding: 16px;
+    }
+    .modal-bg.open { display: flex; }
+    .modal {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+      width: 100%; max-width: 680px; padding: 16px;
+    }
+    .modal h3 { margin: 0 0 12px 0; font-size: 14px; letter-spacing: 0.5px; color: var(--muted); text-transform: uppercase; }
+    .model-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .m-card {
+      background: var(--panel-alt); border: 1px solid var(--border); border-radius: 6px;
+      padding: 12px; cursor: pointer; text-align: left; color: var(--text);
+    }
+    .m-card:hover, .m-card.active { border-color: var(--accent); background: #22344a; }
+    .m-card .m-name { font-size: 15px; font-weight: 800; }
+    .m-card .m-desc { font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+    @media (max-width: 768px) {
+      body { height: auto; overflow-y: auto; }
+      .workspace { flex-direction: column; }
+      .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+      .map-wrap img { max-height: 60vh; }
+    }
   </style>
 </head>
 <body>
-  <div class="topbar">
-    <select id="region">
-      <option value="ohio">Ohio / Dent</option>
-      <option value="conus">CONUS</option>
-      <option value="midwest">Midwest</option>
-      <option value="oklahoma">Oklahoma</option>
-      <option value="chicago">Chicago</option>
-      <option value="milwaukee">Milwaukee</option>
-      <option value="tennessee">Tennessee</option>
-    </select>
-    <select id="model">
-      <option value="hrrr">HRRR</option>
-      <option value="rrfs">RRFS</option>
-      <option value="nbm">NBM</option>
-      <option value="gfs">GFS</option>
-    </select>
-    <select id="param">
-      <option value="t2m">2m Temp</option>
-      <option value="refc">Sim. Radar</option>
-    </select>
-  </div>
-
-  <div class="viewer">
-    <img id="map" alt="Weather model map loading..." />
-  </div>
-
-  <div class="controls">
-    <button id="prev">◀ Prev</button>
-    <div class="slider-wrap">
-      <span id="hourLabel">F000</span>
-      <input type="range" id="hourSlider" min="0" max="3" value="0" step="1" />
+  <div class="navbar">
+    <div class="brand">STORM<span>DECK</span> <span style="font-size:11px;color:#9aa7b8;font-weight:500;">// jjlaupixie</span></div>
+    <div class="tz-toggle">
+      <span>Time:</span>
+      <button class="tz-btn active" id="tzCST">CST</button>
+      <button class="tz-btn" id="tzEST">EST</button>
     </div>
-    <button id="next">Next ▶</button>
+  </div>
+
+  <div class="workspace">
+    <aside class="sidebar">
+      <div class="field-row">
+        <span class="field-label">Model</span>
+        <button class="pill-btn" id="openModelModal">HRRR ▾</button>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">Region</span>
+        <select id="regionSelect">
+          <option value="ohio">Ohio / Dent</option>
+          <option value="conus">CONUS</option>
+          <option value="midwest">Midwest</option>
+          <option value="oklahoma">Oklahoma</option>
+          <option value="chicago">Chicago</option>
+          <option value="milwaukee">Milwaukee</option>
+          <option value="tennessee">Tennessee</option>
+        </select>
+      </div>
+
+      <div class="field-row">
+        <span class="field-label">Run</span>
+        <div class="run-row">
+          <button class="icon-btn" id="prevRun" title="Older run">«</button>
+          <select id="runSelect"></select>
+          <button class="icon-btn" id="nextRun" title="Newer run">»</button>
+        </div>
+      </div>
+
+      <div class="valid-readout" id="validReadout">Loading run...</div>
+      <div class="hour-grid" id="hourGrid"></div>
+
+      <input type="text" class="search-box" id="paramSearch" placeholder="Search parameters..." />
+      <div id="paramAccordions"></div>
+    </aside>
+
+    <main class="stage">
+      <div class="map-wrap">
+        <img id="mapImg" alt="Weather model map" />
+      </div>
+      <div class="timeline">
+        <button class="icon-btn" id="prevHr" style="padding:6px 12px;">◀</button>
+        <input type="range" id="hrSlider" min="0" max="0" value="0" />
+        <button class="icon-btn" id="nextHr" style="padding:6px 12px;">▶</button>
+      </div>
+    </main>
+  </div>
+
+  <!-- Model Picker Modal -->
+  <div class="modal-bg" id="modelModal">
+    <div class="modal">
+      <h3>Jump into a model</h3>
+      <div class="model-cards" id="modelCards"></div>
+    </div>
   </div>
 
   <script>
-    const HOURS = {
-      hrrr: [0, 3, 6, 12],
-      rrfs: [6, 12, 24],
-      nbm:  [6, 12, 24],
-      gfs:  [6, 12, 24],
+    const MODEL_META = {
+      hrrr: { name: "HRRR", desc: "Today & storm timing (0–18h)" },
+      rrfs: { name: "RRFS", desc: "Next few days (3 km, 0–84h)" },
+      nbm:  { name: "NBM",  desc: "NWS National Blend consensus" },
+      gfs:  { name: "GFS",  desc: "Week ahead & synoptic trends" },
+      ifs:  { name: "ECMWF", desc: "Euro open data (0–120h+)" }
     };
 
-    const regionEl = document.getElementById("region");
-    const modelEl  = document.getElementById("model");
-    const paramEl  = document.getElementById("param");
-    const sliderEl = document.getElementById("hourSlider");
-    const labelEl  = document.getElementById("hourLabel");
-    const mapEl    = document.getElementById("map");
+    const PARAM_GROUPS = [
+      { title: "Surface and Precipitation", items: [
+        { id: "refc", label: "Composite Reflectivity (Sim. Radar)" },
+        { id: "t2m",  label: "2m AGL Temperature" },
+        { id: "d2m",  label: "2m AGL Dew Point" }
+      ]},
+      { title: "Upper-Air: Height, Wind, Temp", items: [
+        { id: "t850", label: "850 mb Temperature" },
+        { id: "h500", label: "500 mb Height" }
+      ]},
+      { title: "Severe Weather", items: [
+        { id: "cape", label: "Surface-Based CAPE" },
+        { id: "srh3", label: "0–3 km Storm Relative Helicity" }
+      ]}
+    ];
 
-    function updateMap() {
-      const m = modelEl.value;
-      const hrs = HOURS[m];
-      sliderEl.max = hrs.length - 1;
-      if (+sliderEl.value > hrs.length - 1) sliderEl.value = 0;
+    let manifest = null;
+    let state = { model: "hrrr", region: "ohio", run: "", param: "t2m", hrIdx: 0, tzOffset: -6, tzName: "CST" };
 
-      const fxx = String(hrs[sliderEl.value]).padStart(3, "0");
-      labelEl.textContent = `F${fxx}`;
-      mapEl.src = `images/${m}_${paramEl.value}_${regionEl.value}_f${fxx}.png?t=${Date.now()}`;
+    const el = id => document.getElementById(id);
+
+    function parseRunDate(runId) {
+      // format: YYYY-MM-DD_HHz
+      const m = runId.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})z$/i);
+      if (!m) return null;
+      return new Date(Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], 0, 0));
     }
 
-    document.getElementById("prev").onclick = () => {
-      sliderEl.value = Math.max(0, +sliderEl.value - 1);
-      updateMap();
-    };
-    document.getElementById("next").onclick = () => {
-      sliderEl.value = Math.min(+sliderEl.max, +sliderEl.value + 1);
-      updateMap();
-    };
-    [regionEl, modelEl, paramEl, sliderEl].forEach(el => el.addEventListener("change", updateMap));
-    sliderEl.addEventListener("input", updateMap);
+    function formatValid(runId, fxx) {
+      const base = parseRunDate(runId);
+      if (!base) return `F${String(fxx).padStart(3,"0")}`;
+      const validUtc = new Date(base.getTime() + fxx * 3600 * 1000);
+      const local = new Date(validUtc.getTime() + state.tzOffset * 3600 * 1000);
+      const days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+      const hrs = local.getUTCHours();
+      const ampm = hrs >= 12 ? "PM" : "AM";
+      const h12 = hrs % 12 === 0 ? 12 : hrs % 12;
+      return `F${String(fxx).padStart(3,"0")} • ${days[local.getUTCDay()]} ${local.getUTCMonth()+1}/${local.getUTCDate()} ${h12}:00 ${ampm} ${state.tzName}`;
+    }
 
-    updateMap();
+    function getAvailableHours() {
+      const mRuns = manifest?.models?.[state.model] || {};
+      const rData = mRuns[state.run] || {};
+      return rData[state.param] || [];
+    }
+
+    function buildModelCards() {
+      const box = el("modelCards");
+      box.innerHTML = "";
+      Object.keys(MODEL_META).forEach(k => {
+        if (!manifest?.models?.[k]) return;
+        const card = document.createElement("button");
+        card.className = "m-card" + (state.model === k ? " active" : "");
+        card.innerHTML = `<div class="m-name">${MODEL_META[k].name}</div><div class="m-desc">${MODEL_META[k].desc}</div>`;
+        card.onclick = () => {
+          state.model = k;
+          state.hrIdx = 0;
+          el("modelModal").classList.remove("open");
+          syncRuns();
+        };
+        box.appendChild(card);
+      });
+    }
+
+    function buildAccordions(filter = "") {
+      const box = el("paramAccordions");
+      box.innerHTML = "";
+      const rData = manifest?.models?.[state.model]?.[state.run] || {};
+      const q = filter.trim().toLowerCase();
+
+      PARAM_GROUPS.forEach(g => {
+        const items = g.items.filter(it => rData[it.id] && it.label.toLowerCase().includes(q));
+        if (!items.length) return;
+        const grp = document.createElement("div");
+        grp.className = "acc-group";
+        const head = document.createElement("div");
+        head.className = "acc-head";
+        head.innerHTML = `<span>${g.title}</span><span>▾</span>`;
+        const body = document.createElement("div");
+        body.className = "acc-body";
+        head.onclick = () => body.classList.toggle("closed");
+
+        items.forEach(it => {
+          const btn = document.createElement("button");
+          btn.className = "param-item" + (state.param === it.id ? " active" : "");
+          btn.textContent = it.label;
+          btn.onclick = () => {
+            state.param = it.id;
+            state.hrIdx = 0;
+            buildAccordions(el("paramSearch").value);
+            renderViewer();
+          };
+          body.appendChild(btn);
+        });
+        grp.appendChild(head);
+        grp.appendChild(body);
+        box.appendChild(grp);
+      });
+    }
+
+    function syncRuns() {
+      el("openModelModal").textContent = `${MODEL_META[state.model]?.name || state.model.toUpperCase()} ▾`;
+      const mRuns = manifest?.models?.[state.model] || {};
+      const runs = Object.keys(mRuns).sort().reverse();
+      const sel = el("runSelect");
+      sel.innerHTML = "";
+      runs.forEach(r => {
+        const opt = document.createElement("option");
+        opt.value = r;
+        opt.textContent = r.replace("_", " ").toUpperCase();
+        sel.appendChild(opt);
+      });
+      state.run = runs[0] || "";
+      const availParams = Object.keys(mRuns[state.run] || {});
+      if (availParams.length && !availParams.includes(state.param)) state.param = availParams[0];
+      buildAccordions(el("paramSearch").value);
+      renderViewer();
+    }
+
+    function renderViewer() {
+      const hrs = getAvailableHours();
+      const grid = el("hourGrid");
+      grid.innerHTML = "";
+      const slider = el("hrSlider");
+
+      if (!hrs.length) {
+        el("validReadout").textContent = "No maps available for selection";
+        slider.max = 0;
+        return;
+      }
+      if (state.hrIdx >= hrs.length) state.hrIdx = 0;
+      slider.max = hrs.length - 1;
+      slider.value = state.hrIdx;
+
+      hrs.forEach((h, i) => {
+        const b = document.createElement("button");
+        b.className = "hr-btn" + (i === state.hrIdx ? " active" : "");
+        b.textContent = String(h).padStart(3, "0");
+        b.onclick = () => { state.hrIdx = i; renderViewer(); };
+        grid.appendChild(b);
+      });
+
+      const fxx = hrs[state.hrIdx];
+      el("validReadout").textContent = formatValid(state.run, fxx);
+      el("mapImg").src = `images/${state.model}/${state.run}/${state.param}_${state.region}_f${String(fxx).padStart(3,"0")}.png?t=${Date.now()}`;
+    }
+
+    // Events
+    el("openModelModal").onclick = () => { buildModelCards(); el("modelModal").classList.add("open"); };
+    el("modelModal").onclick = e => { if (e.target.id === "modelModal") e.target.classList.remove("open"); };
+    el("regionSelect").onchange = e => { state.region = e.target.value; renderViewer(); };
+    el("runSelect").onchange = e => { state.run = e.target.value; buildAccordions(el("paramSearch").value); renderViewer(); };
+    el("prevRun").onclick = () => {
+      const s = el("runSelect");
+      if (s.selectedIndex < s.options.length - 1) { s.selectedIndex++; s.dispatchEvent(new Event("change")); }
+    };
+    el("nextRun").onclick = () => {
+      const s = el("runSelect");
+      if (s.selectedIndex > 0) { s.selectedIndex--; s.dispatchEvent(new Event("change")); }
+    };
+    el("hrSlider").oninput = e => { state.hrIdx = +e.target.value; renderViewer(); };
+    el("prevHr").onclick = () => { state.hrIdx = Math.max(0, state.hrIdx - 1); renderViewer(); };
+    el("nextHr").onclick = () => {
+      const max = getAvailableHours().length - 1;
+      state.hrIdx = Math.min(Math.max(0, max), state.hrIdx + 1);
+      renderViewer();
+    };
+    el("paramSearch").oninput = e => buildAccordions(e.target.value);
+    el("tzCST").onclick = () => { state.tzOffset = -6; state.tzName = "CST"; el("tzCST").classList.add("active"); el("tzEST").classList.remove("active"); renderViewer(); };
+    el("tzEST").onclick = () => { state.tzOffset = -5; state.tzName = "EST"; el("tzEST").classList.add("active"); el("tzCST").classList.remove("active"); renderViewer(); };
+
+    // Load manifest
+    fetch(`manifest.json?t=${Date.now()}`)
+      .then(r => r.json())
+      .then(data => {
+        manifest = data;
+        const firstModel = Object.keys(manifest.models)[0] || "hrrr";
+        state.model = firstModel;
+        syncRuns();
+      })
+      .catch(() => { el("validReadout").textContent = "Run workflow once to build manifest.json"; });
   </script>
 </body>
 </html>
