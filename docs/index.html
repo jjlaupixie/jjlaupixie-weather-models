@@ -203,21 +203,28 @@
       ifs:  { name: "ECMWF", desc: "Euro open data (0–120h+)" }
     };
 
-    const PARAM_GROUPS = [
-      { title: "Surface and Precipitation", items: [
-        { id: "refc", label: "Composite Reflectivity (Sim. Radar)" },
-        { id: "t2m",  label: "2m AGL Temperature" },
-        { id: "d2m",  label: "2m AGL Dew Point" }
-      ]},
-      { title: "Upper-Air: Height, Wind, Temp", items: [
-        { id: "t850", label: "850 mb Temperature" },
-        { id: "h500", label: "500 mb Height" }
-      ]},
-      { title: "Severe Weather", items: [
-        { id: "cape", label: "Surface-Based CAPE" },
-        { id: "srh3", label: "0–3 km Storm Relative Helicity" }
-      ]}
-    ];
+const PARAM_GROUPS = {
+      "Surface & Precipitation": {
+        t2m_wind:   "2m Temp (°F) & Wind Barbs",
+        t2m:        "2m Temperature (°F)",
+        d2m:        "2m Dew Point (°F)",
+        feels:      "Wind Chill / Heat Index (°F)",
+        prate_mslp: "Precip Rate & MSLP (mb)",
+        refc:       "Composite Reflectivity (dBZ)"
+      },
+      "Winter Weather": {
+        snow_tot:   "Total Snowfall (10:1, in)",
+        snod:       "Snow Depth (in)"
+      },
+      "Severe Weather": {
+        cape:       "Surface-Based CAPE (J/kg)",
+        shear06:    "0-6 km Bulk Shear (kt)",
+        lr75:       "700-500 mb Lapse Rate (°C/km)"
+      },
+      "Upper Air": {
+        h500:       "500 mb Height (dam)"
+      }
+    };
 
     let manifest = null;
     let state = { model: "hrrr", region: "ohio", run: "", param: "t2m", hrIdx: 0, tzOffset: -6, tzName: "CST" };
