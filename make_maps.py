@@ -21,7 +21,7 @@ REGIONS = {
 
 OUT_ROOT = "docs/images"
 MANIFEST_PATH = "docs/manifest.json"
-MAX_RUNS_KEEP = 4  # Keeps repo fast & lean while letting you flip past runs
+MAX_RUNS_KEEP = 4
 os.makedirs(OUT_ROOT, exist_ok=True)
 
 CST = timezone(timedelta(hours=-6))
@@ -33,32 +33,39 @@ run_time = now.replace(hour=run_hour, minute=0, second=0, microsecond=0)
 run_id = run_time.strftime("%Y-%m-%d_%Hz")
 run_str = run_time.strftime("%Y-%m-%d %H:00")
 
-# Curated, high-value jobs only (add more hours/params as needed)
+# Curated, high-value jobs only
 JOBS = [
     # HRRR (Storm timing & nowcasting)
-    {"model": "hrrr", "product": "sfc",        "param": "refc",  "search": "REFC:entire atmosphere",       "hours": [0, 3, 6, 9, 12, 15, 18], "title": "Composite Reflectivity (dBZ)", "cmap": "turbo"},
-    {"model": "hrrr", "product": "sfc",        "param": "t2m",   "search": "TMP:2 m above ground",         "hours": [0, 3, 6, 9, 12, 15, 18], "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
-    {"model": "hrrr", "product": "sfc",        "param": "d2m",   "search": "DPT:2 m above ground",         "hours": [0, 3, 6, 9, 12, 15, 18], "title": "2m Dew Point (°F)",            "cmap": "BrBG"},
-    {"model": "hrrr", "product": "sfc",        "param": "cape",  "search": "CAPE:surface",                 "hours": [0, 3, 6, 9, 12, 15, 18], "title": "Surface-Based CAPE (J/kg)",    "cmap": "plasma"},
-    {"model": "hrrr", "product": "sfc",        "param": "srh3",  "search": "HLCY:3000-0 m above ground",   "hours": [0, 3, 6, 9, 12, 15, 18], "title": "0-3 km SRH (m²/s²)",           "cmap": "inferno"},
+    {"model": "hrrr", "product": "sfc",        "param": "refc", "search": "REFC:entire atmosphere",        "hours": [0, 3, 6, 9, 12, 15, 18], "title": "Composite Reflectivity (dBZ)", "cmap": "turbo"},
+    {"model": "hrrr", "product": "sfc",        "param": "t2m",  "search": "TMP:2 m above ground",          "hours": [0, 3, 6, 9, 12, 15, 18], "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
+    {"model": "hrrr", "product": "sfc",        "param": "d2m",  "search": "DPT:2 m above ground",          "hours": [0, 3, 6, 9, 12, 15, 18], "title": "2m Dew Point (°F)",            "cmap": "BrBG"},
+    {"model": "hrrr", "product": "sfc",        "param": "cape", "search": "CAPE:surface",                  "hours": [0, 3, 6, 9, 12, 15, 18], "title": "Surface-Based CAPE (J/kg)",    "cmap": "plasma"},
+    {"model": "hrrr", "product": "sfc",        "param": "srh3", "search": "HLCY:3000-0 m above ground",    "hours": [0, 3, 6, 9, 12, 15, 18], "title": "0-3 km SRH (m²/s²)",           "cmap": "inferno"},
 
     # RRFS (Multi-day 3km mesoscale)
-    {"model": "rrfs", "product": "prslev",     "param": "t2m",   "search": "TMP:2 m above ground",         "hours": [6, 12, 24, 36, 48],      "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
-    {"model": "rrfs", "product": "prslev",     "param": "t850",  "search": "TMP:850 mb",                   "hours": [6, 12, 24, 36, 48],      "title": "850 mb Temperature (°C)",      "cmap": "RdYlBu_r"},
+    {"model": "rrfs", "product": "prslev",     "param": "t2m",  "search": "TMP:2 m above ground",          "hours": [6, 12, 24, 36, 48],      "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
+    {"model": "rrfs", "product": "prslev",     "param": "t850", "search": "TMP:850 mb",                    "hours": [6, 12, 24, 36, 48],      "title": "850 mb Temperature (°C)",      "cmap": "RdYlBu_r"},
+
+    # REFS (3km regional ensemble mean)
+    {"model": "refs", "product": "mean",       "param": "t2m",  "search": "TMP:2 m above ground",          "hours": [6, 12, 24, 36, 48],      "title": "2m Temp Mean (°F)",            "cmap": "RdYlBu_r"},
+    {"model": "refs", "product": "mean",       "param": "refc", "search": "REFC:entire atmosphere",        "hours": [6, 12, 24, 36, 48],      "title": "Sim. Radar Mean (dBZ)",        "cmap": "turbo"},
 
     # GFS (Synoptic / week ahead)
-    {"model": "gfs",  "product": "pgrb2.0p25", "param": "t2m",   "search": "TMP:2 m above ground",         "hours": [6, 12, 24, 48, 72, 120], "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
-    {"model": "gfs",  "product": "pgrb2.0p25", "param": "t850",  "search": "TMP:850 mb",                   "hours": [6, 12, 24, 48, 72, 120], "title": "850 mb Temperature (°C)",      "cmap": "RdYlBu_r"},
-    {"model": "gfs",  "product": "pgrb2.0p25", "param": "h500",  "search": "HGT:500 mb",                   "hours": [6, 12, 24, 48, 72, 120], "title": "500 mb Height (dam)",          "cmap": "viridis"},
+    {"model": "gfs",  "product": "pgrb2.0p25", "param": "t2m",  "search": "TMP:2 m above ground",          "hours": [6, 12, 24, 48, 72, 120], "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
+    {"model": "gfs",  "product": "pgrb2.0p25", "param": "t850", "search": "TMP:850 mb",                    "hours": [6, 12, 24, 48, 72, 120], "title": "850 mb Temperature (°C)",      "cmap": "RdYlBu_r"},
+    {"model": "gfs",  "product": "pgrb2.0p25", "param": "h500", "search": "HGT:500 mb",                    "hours": [6, 12, 24, 48, 72, 120], "title": "500 mb Height (dam)",          "cmap": "viridis"},
+
+    # GEFS (Global ensemble mean)
+    {"model": "gefs", "product": "atmos.5",    "param": "t2m",  "search": "TMP:2 m above ground",          "hours": [6, 12, 24, 48, 72, 120], "title": "2m Temp Mean (°F)",            "cmap": "RdYlBu_r", "member": "mean"},
+    {"model": "gefs", "product": "atmos.5",    "param": "h500", "search": "HGT:500 mb",                    "hours": [6, 12, 24, 48, 72, 120], "title": "500 mb Height Mean (dam)",     "cmap": "viridis",  "member": "mean"},
 
     # ECMWF Open Data (Euro)
-    {"model": "ifs",  "product": "oper",       "param": "t2m",   "search": ":2t:",                         "hours": [6, 12, 24, 48, 72, 120], "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
+    {"model": "ifs",  "product": "oper",       "param": "t2m",  "search": ":2t:",                          "hours": [6, 12, 24, 48, 72, 120], "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
 
     # NBM (National Blend of Models)
-    {"model": "nbm",  "product": "co",         "param": "t2m",   "search": ":TMP:2 m above ground:.*fcst$","hours": [6, 12, 24, 48, 72],      "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
+    {"model": "nbm",  "product": "co",         "param": "t2m",  "search": ":TMP:2 m above ground:.*fcst$", "hours": [6, 12, 24, 48, 72],      "title": "2m Temperature (°F)",          "cmap": "RdYlBu_r"},
 ]
 
-# Load existing manifest so previous runs stay selectable
 if os.path.exists(MANIFEST_PATH):
     with open(MANIFEST_PATH, "r") as f:
         manifest = json.load(f)
@@ -69,7 +76,6 @@ def plot_all_regions(ds, model, param, fxx, title, cmap):
     var = list(ds.data_vars)[0]
     data = ds[var]
 
-    # Unit conversions & fixed scales
     vmin, vmax, label = None, None, title
     if param in ("t2m", "d2m"):
         data = (data - 273.15) * 9 / 5 + 32
@@ -78,7 +84,7 @@ def plot_all_regions(ds, model, param, fxx, title, cmap):
         data = data - 273.15
         vmin, vmax = -20, 25
     elif param == "h500":
-        data = data / 10.0  # meters -> decameters
+        data = data / 10.0
         vmin, vmax = 480, 600
     elif param == "refc":
         data = data.where(data >= 5)
@@ -131,16 +137,19 @@ updated_models = {}
 for job in JOBS:
     m = job["model"]
     p = job["param"]
+    kwargs = {"model": m, "product": job["product"]}
+    if "member" in job:
+        kwargs["member"] = job["member"]
+
     for fxx in job["hours"]:
         try:
-            H = Herbie(run_str, model=m, product=job["product"], fxx=fxx)
+            H = Herbie(run_str, fxx=fxx, **kwargs)
             ds = H.xarray(job["search"])
             plot_all_regions(ds, m, p, fxx, job["title"], job["cmap"])
             updated_models.setdefault(m, {}).setdefault(p, set()).add(fxx)
         except Exception as e:
             print(f"Skipped {m} {p} F{fxx:03d}: {e}")
 
-# Update manifest & prune old runs beyond MAX_RUNS_KEEP
 for m, params_map in updated_models.items():
     m_entry = manifest["models"].setdefault(m, {})
     m_entry[run_id] = {p: sorted(list(hrs)) for p, hrs in params_map.items()}
