@@ -27,11 +27,11 @@ run_str = run_time.strftime("%Y-%m-%d %H:00")
 
 # Configure what to pull (add/adjust hours & products anytime)
 JOBS = [
-    {"model": "hrrr", "product": "sfc", "param": "t2m",  "search": "TMP:2 m above ground",         "hours": [0, 3, 6, 12], "cmap": "RdYlBu_r", "title": "2m Temp (°F)"},
-    {"model": "hrrr", "product": "sfc", "param": "refc", "search": "REFC:entire atmosphere",       "hours": [0, 3, 6, 12], "cmap": "NWSRef",   "title": "Sim. Radar (dBZ)"},
-    {"model": "rrfs", "product": "prslev", "param": "t2m", "search": "TMP:2 m above ground",       "hours": [6, 12, 24],   "cmap": "RdYlBu_r", "title": "2m Temp (°F)"},
-    {"model": "nbm",  "product": "co",  "param": "t2m",  "search": ":TMP:2 m above ground:.*fcst$", "hours": [6, 12, 24],  "cmap": "RdYlBu_r", "title": "2m Temp (°F)"},
-    {"model": "gfs",  "product": "pgrb2.0p25", "param": "t2m", "search": "TMP:2 m above ground",   "hours": [6, 12, 24],   "cmap": "RdYlBu_r", "title": "2m Temp (°F)"},
+    {"model": "hrrr", "product": "sfc",        "param": "t2m",  "search": "TMP:2 m above ground",         "hours": [0, 3, 6, 12], "cmap": "RdYlBu_r", "title": "2m Temp (°F)"},
+    {"model": "hrrr", "product": "sfc",        "param": "refc", "search": "REFC:entire atmosphere",       "hours": [0, 3, 6, 12], "cmap": "NWSRef",   "title": "Sim. Radar (dBZ)"},
+    {"model": "rrfs", "product": "prslev",     "param": "t2m",  "search": "TMP:2 m above ground",         "hours": [6, 12, 24],   "cmap": "RdYlBu_r", "title": "2m Temp (°F)"},
+    {"model": "nbm",  "product": "co",         "param": "t2m",  "search": ":TMP:2 m above ground:.*fcst$", "hours": [6, 12, 24],  "cmap": "RdYlBu_r", "title": "2m Temp (°F)"},
+    {"model": "gfs",  "product": "pgrb2.0p25", "param": "t2m",  "search": "TMP:2 m above ground",         "hours": [6, 12, 24],   "cmap": "RdYlBu_r", "title": "2m Temp (°F)"},
 ]
 
 def plot_all_regions(ds, model, param, fxx, title, cmap):
@@ -50,11 +50,24 @@ def plot_all_regions(ds, model, param, fxx, title, cmap):
         ax.add_feature(cfeature.BORDERS, linewidth=1.0, edgecolor="black")
         ax.add_feature(cfeature.COASTLINE, linewidth=0.8)
 
-        # Fallback colormap if NWSRef isn't registered
-        use_cmap = "turbo" if cmap == "NWSRef" else cmap
+        # Mask out clear air on radar and lock colorbar ranges
+        if param == "refc":
+            plot_data = data.where(data >= 5)
+            use_cmap = "turbo"
+            vmin, vmax = 0, 70
+        elif param == "t2m":
+            plot_data = data
+            use_cmap = cmap
+            vmin, vmax = 0, 80
+        else:
+            plot_data = data
+            use_cmap = cmap
+            vmin, vmax = None, None
+
         pcm = ax.pcolormesh(
-            ds.longitude, ds.latitude, data,
-            transform=ccrs.PlateCarree(), cmap=use_cmap, shading="auto"
+            ds.longitude, ds.latitude, plot_data,
+            transform=ccrs.PlateCarree(), cmap=use_cmap,
+            vmin=vmin, vmax=vmax, shading="auto"
         )
         plt.colorbar(pcm, ax=ax, shrink=0.78, pad=0.02, label=title)
 
