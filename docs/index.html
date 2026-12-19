@@ -193,11 +193,13 @@
   </div>
 
   <script>
-    const MODEL_META = {
-      hrrr: { name: "HRRR", desc: "Today & storm timing (0–18h)" },
-      rrfs: { name: "RRFS", desc: "Next few days (3 km, 0–84h)" },
-      nbm:  { name: "NBM",  desc: "NWS National Blend consensus" },
-      gfs:  { name: "GFS",  desc: "Week ahead & synoptic trends" },
+  const MODEL_META = {
+      hrrr: { name: "HRRR",  desc: "Today & storm timing (0–18h)" },
+      rrfs: { name: "RRFS",  desc: "Next few days (3 km, 0–84h)" },
+      refs: { name: "REFS",  desc: "3 km regional ensemble (0–60h)" },
+      nbm:  { name: "NBM",   desc: "NWS National Blend consensus" },
+      gfs:  { name: "GFS",   desc: "Week ahead & synoptic trends" },
+      gefs: { name: "GEFS",  desc: "Global ensemble mean (0–16d)" },
       ifs:  { name: "ECMWF", desc: "Euro open data (0–120h+)" }
     };
 
