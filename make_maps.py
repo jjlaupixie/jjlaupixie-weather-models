@@ -19,6 +19,9 @@ REGIONS = {
 OUT_DIR = "docs/images"
 os.makedirs(OUT_DIR, exist_ok=True)
 
+# Fixed CST offset (UTC-6)
+CST = timezone(timedelta(hours=-6))
+
 # Pick the most recent 00/06/12/18Z cycle (shifted back 2 hrs so data is posted)
 now = datetime.now(timezone.utc) - timedelta(hours=2)
 run_hour = (now.hour // 6) * 6
@@ -71,9 +74,11 @@ def plot_all_regions(ds, model, param, fxx, title, cmap):
         )
         plt.colorbar(pcm, ax=ax, shrink=0.78, pad=0.02, label=title)
 
-        valid = run_time + timedelta(hours=fxx)
+        valid_utc = run_time + timedelta(hours=fxx)
+        valid_cst = valid_utc.astimezone(CST)
         ax.set_title(
-            f"{model.upper()} | {title} | Init: {run_time:%Y-%m-%d %HZ} | F{fxx:03d} (Valid {valid:%m/%d %HZ})",
+            f"{model.upper()} | {title} | Init: {run_time:%m/%d %HZ} | F{fxx:03d}\n"
+            f"Valid: {valid_cst:%a %m/%d %I:%M %p} CST ({valid_utc:%HZ})",
             fontsize=11, fontweight="bold",
         )
 
