@@ -18,14 +18,14 @@ jobs:
       - name: Set up Conda environment
         uses: conda-incubator/setup-miniconda@v3
         with:
-          auto-update-conda: true
+          auto-update-conda: false
           python-version: "3.11"
           channels: conda-forge
           channel-priority: true
 
       - name: Install weather packages
         shell: bash -el {0}
-        run: conda install -y herbie-data xarray cfgrib eccodes matplotlib cartopy
+        run: conda install -y --solver=classic herbie-data xarray cfgrib eccodes matplotlib cartopy
 
       - name: Generate model maps
         shell: bash -el {0}
