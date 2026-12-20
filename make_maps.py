@@ -344,31 +344,55 @@ def plot_all_domains(
 
 
 # ---------------------------------------------------------------------------
-# Categorical Precipitation Type Overlay (Rain / Snow / Frzr / Sleet)
+# Categorical Precipitation Type Overlay (Pivotal-Style REFC dBZ)
 # ---------------------------------------------------------------------------
-PTYPE_LEVELS = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0]
+PTYPE_DBZ_LEVELS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60]
 PTYPE_SPECS = [
-    ("Rain", ["#9be79b", "#45c445", "#199419", "#0f6e0f", "#d6d600", "#e65c00"]),
-    ("Snow", ["#a6d4fa", "#5ca8f2", "#2274d4", "#0d47a1", "#4b0082", "#8b008b"]),
-    ("Frzr", ["#f7b6d2", "#e870a8", "#d12a79", "#9e0b53", "#670033", "#3d001e"]),
-    ("Sleet", ["#ffd1a6", "#ff9e4a", "#f06d06", "#c2410c", "#7c2d12", "#431407"]),
+    (
+        "Rain",
+        [
+            "#b5e8b5", "#86d686", "#58c458", "#2eb02e", "#199419", "#0f6e0f",
+            "#e6e600", "#ffbf00", "#ff8000", "#e62e00", "#a60000",
+        ],
+    ),
+    (
+        "Snow",
+        [
+            "#c2e2ff", "#99ccff", "#6eb4fa", "#469bf5", "#247ce0", "#135ec2",
+            "#0b4399", "#3b28a8", "#5c1eb5", "#7a14a6", "#990099",
+        ],
+    ),
+    (
+        "Frzr",
+        [
+            "#fbd0e2", "#f5a6c7", "#ee7aab", "#e54e8f", "#d12a79", "#b31964",
+            "#910d4f", "#70063b", "#52002a", "#38001c", "#210010",
+        ],
+    ),
+    (
+        "Sleet",
+        [
+            "#ffe0c2", "#ffc794", "#ffad66", "#ff9138", "#f06d06", "#d95700",
+            "#ba4300", "#993200", "#7a2400", "#5c1800", "#3d0e00",
+        ],
+    ),
 ]
 
 
-def _plot_categorical_ptype(ax, lon, lat, prate, rain_mask, snow_mask, frzr_mask, sleet_mask):
+def _plot_categorical_ptype(ax, lon, lat, refc, rain_mask, snow_mask, frzr_mask, sleet_mask):
     masks = [rain_mask, snow_mask, frzr_mask, sleet_mask]
     for mask, (_label, colors) in zip(masks, PTYPE_SPECS):
         if mask is None:
             continue
-        vals = np.where(mask & (prate >= 0.01), prate, np.nan)
+        vals = np.where(mask & (refc >= 5.0), refc, np.nan)
         if np.any(np.isfinite(vals)):
             cmap = mcolors.ListedColormap(colors)
-            norm = mcolors.BoundaryNorm(PTYPE_LEVELS, cmap.N)
+            norm = mcolors.BoundaryNorm(PTYPE_DBZ_LEVELS, cmap.N)
             ax.contourf(
                 lon,
                 lat,
                 vals,
-                levels=PTYPE_LEVELS,
+                levels=PTYPE_DBZ_LEVELS,
                 cmap=cmap,
                 norm=norm,
                 extend="max",
@@ -378,14 +402,15 @@ def _plot_categorical_ptype(ax, lon, lat, prate, rain_mask, snow_mask, frzr_mask
 
 
 def _add_ptype_legend_bar(fig):
-    """Add a Pivotal-style 4-strip horizontal legend (Rain / Snow / Frzr / Sleet) along the bottom."""
+    """Add a Pivotal-style 4-strip horizontal legend (Rain / Snow / Frzr / Sleet) in dBZ."""
     strip_w = 0.17
     gap = 0.045
     total_w = 4 * strip_w + 3 * gap
     x0 = (1.0 - total_w) / 2.0
     y0 = 0.035
     h = 0.022
-    tick_labels = ["0.01", "0.05", "0.1", "0.25", "0.5", "1.0", "2+"]
+    tick_indices = [0, 2, 4, 6, 8, 10, 11]
+    tick_labels = ["5", "15", "25", "35", "45", "55", "60+"]
 
     for i, (label, colors) in enumerate(PTYPE_SPECS):
         left = x0 + i * (strip_w + gap)
@@ -397,17 +422,17 @@ def _add_ptype_legend_bar(fig):
             cax=cax,
             orientation="horizontal",
         )
-        cb.set_ticks(np.arange(len(tick_labels)))
+        cb.set_ticks(tick_indices)
         cb.set_ticklabels(tick_labels)
         cax.tick_params(labelsize=6.0, pad=1, length=2)
-        cax.set_title(f"{label} (in/hr)", fontsize=7.5, fontweight="bold", pad=2)
+        cax.set_title(f"{label} (dBZ)", fontsize=7.5, fontweight="bold", pad=2)
 
 
 def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|MSLMA):"):
     try:
-        ds_p = safe_herbie_xarray(H, ":PRATE:")
-        lon, lat = get_lat_lon(ds_p)
-        prate = get_var(ds_p, ["prate"]) * 3600 / 25.4  # kg/m2/s -> in/hr
+        ds_r = safe_herbie_xarray(H, ":REFC:")
+        lon, lat = get_lat_lon(ds_r)
+        refc = get_var(ds_r, ["refc"])
 
         rain_m = snow_m = frzr_m = sleet_m = None
         try:
@@ -427,7 +452,7 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
                 rain_m = t2m_f > 32.0
                 snow_m = t2m_f <= 32.0
             except Exception:
-                rain_m = np.ones_like(prate, dtype=bool)
+                rain_m = np.ones_like(refc, dtype=bool)
 
         mslp = thick = None
         try:
@@ -444,7 +469,7 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
 
         # Normalize longitude order for data + masks together
         lon_orig = lon.copy()
-        lon, lat, prate, mslp, thick = normalize_grid(lon, lat, prate, mslp, thick)
+        lon, lat, refc, mslp, thick = normalize_grid(lon, lat, refc, mslp, thick)
         if lon_orig.ndim == 1 and np.any(np.diff(lon_orig) < 0):
             idx = np.argsort(lon_orig)
             if rain_m is not None and rain_m.shape[1] == len(idx):
@@ -464,7 +489,7 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
             fig, ax = make_base_ax(extent)
             fig.subplots_adjust(bottom=0.11, top=0.92, left=0.04, right=0.96)
             try:
-                _plot_categorical_ptype(ax, lon, lat, prate, rain_m, snow_m, frzr_m, sleet_m)
+                _plot_categorical_ptype(ax, lon, lat, refc, rain_m, snow_m, frzr_m, sleet_m)
 
                 if mslp is not None:
                     cs = ax.contour(
@@ -483,7 +508,7 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
                     ax.clabel(ds_c, inline=True, fontsize=6.5, fmt="%d")
 
                 ax.set_title(
-                    f"{model.upper()} | {run_str} | F{fxx:03d} | Precip Type, Rate (in/hr), MSLP & 1000-500 Thickness",
+                    f"{model.upper()} | {run_str} | F{fxx:03d} | Precip Type, Reflectivity (dBZ), MSLP & 1000-500 Thickness",
                     fontsize=10.5, fontweight="bold", pad=8,
                 )
                 _add_ptype_legend_bar(fig)
