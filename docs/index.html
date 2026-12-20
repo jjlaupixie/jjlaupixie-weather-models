@@ -81,6 +81,15 @@
     }
     .param-item:hover { background: #232d3b; }
     .param-item.active { background: #2b82d933; color: #fff; font-weight: 700; border-left: 3px solid var(--accent); }
+    .param-item.disabled {
+      color: #566270;
+      opacity: 0.55;
+      cursor: not-allowed;
+      background: transparent;
+    }
+    .param-item.disabled:hover {
+      background: transparent;
+    }
 
     /* Map Stage */
     .stage {
@@ -287,7 +296,7 @@
 
       Object.entries(PARAM_GROUPS).forEach(([title, paramsObj]) => {
         const items = Object.entries(paramsObj)
-          .filter(([id, label]) => rData[id] && label.toLowerCase().includes(q));
+          .filter(([_id, label]) => label.toLowerCase().includes(q));
         if (!items.length) return;
 
         const grp = document.createElement("div");
@@ -300,15 +309,19 @@
         head.onclick = () => body.classList.toggle("closed");
 
         items.forEach(([id, label]) => {
+          const available = Array.isArray(rData[id]) && rData[id].length > 0;
           const btn = document.createElement("button");
-          btn.className = "param-item" + (state.param === id ? " active" : "");
-          btn.textContent = label;
-          btn.onclick = () => {
-            state.param = id;
-            state.hrIdx = 0;
-            buildAccordions(el("paramSearch").value);
-            renderViewer();
-          };
+          btn.className = "param-item" + (state.param === id && available ? " active" : "") + (!available ? " disabled" : "");
+          btn.textContent = available ? label : `${label} (N/A)`;
+          btn.disabled = !available;
+          if (available) {
+            btn.onclick = () => {
+              state.param = id;
+              state.hrIdx = 0;
+              buildAccordions(el("paramSearch").value);
+              renderViewer();
+            };
+          }
           body.appendChild(btn);
         });
         grp.appendChild(head);
