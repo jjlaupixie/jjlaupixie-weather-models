@@ -1,264 +1,543 @@
 import os
-import json
 import shutil
+import warnings
 from datetime import datetime, timedelta, timezone
-import numpy as np
-import matplotlib.pyplot as plt
+
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import xarray as xr
 from herbie import Herbie
 
-# All 7 regions: [West Lon, East Lon, South Lat, North Lat]
-REGIONS = {
-    "conus":     [-125.0, -66.0, 24.0, 50.0],
-    "midwest":   [-96.5,  -80.0, 36.5, 47.0],
-    "ohio":      [-85.5,  -80.0, 38.0, 42.3],
-    "oklahoma":  [-103.5, -94.0, 33.5, 37.3],
-    "chicago":   [-89.5,  -86.5, 40.8, 43.0],
-    "milwaukee": [-89.5,  -86.5, 42.2, 44.3],
-    "tennessee": [-90.5,  -81.5, 34.8, 37.0],
+warnings.filterwarnings("ignore")
+
+# ---------------------------------------------------------------------------
+# Configuration
+# ---------------------------------------------------------------------------
+BASE_OUT_DIR = "docs/images"
+KEEP_LATEST_RUNS = 1  # Remove older run folders for each model after success
+
+DOMAINS = {
+    "conus": (-126, -66, 23, 50),
+    "midwest": (-98, -78, 34, 46),
+    "ohio": (-88.5, -79.5, 36.5, 42.8),
+    "chicago": (-91.5, -84.0, 39.5, 44.5),
+    "milwaukee": (-91.5, -85.0, 41.0, 45.5),
+    "oklahoma": (-103.5, -93.5, 33.0, 38.0),
+    "tennessee": (-91.0, -81.0, 33.8, 37.8),
 }
 
-OUT_ROOT = "docs/images"
-MANIFEST_PATH = "docs/manifest.json"
-MAX_RUNS_KEEP = 4
-os.makedirs(OUT_ROOT, exist_ok=True)
+# Forecast hours per model
+MODELS_CONFIG = {
+    "hrrr": {
+        "product": "sfc",
+        "fxx_main": [0, 3, 6, 9, 12, 15, 18],
+        "fxx_extra": [0, 6, 12, 18],
+    },
+    "rrfs": {
+        "product": "prslev",
+        "fxx_main": [6, 12, 24, 36, 48],
+        "fxx_extra": [12, 24, 36, 48],
+    },
+    "refs": {
+        "product": "mean",
+        "fxx_main": [6, 12, 24, 36, 48],
+    },
+    "gfs": {
+        "product": "pgrb2.0p25",
+        "fxx_main": [6, 12, 24, 48, 72, 120],
+        "fxx_extra": [12, 24, 48, 72, 120],
+    },
+    "gefs": {
+        "product": "atmos.5",
+        "fxx_main": [12, 24, 48, 72, 120],
+    },
+    "ifs": {
+        "product": "oper",
+        "fxx_main": [12, 24, 48, 72, 120],
+    },
+    "nbm": {
+        "product": "co",
+        "fxx_main": [6, 12, 24, 48, 72],
+    },
+}
 
-CST = timezone(timedelta(hours=-6))
 
-# Shifted back 4 hrs so GFS/GEFS/ECMWF/NBM are guaranteed to be posted
-now = datetime.now(timezone.utc) - timedelta(hours=4)
-run_hour = (now.hour // 6) * 6
-run_time = now.replace(hour=run_hour, minute=0, second=0, microsecond=0)
-run_id = run_time.strftime("%Y-%m-%d_%Hz")
-run_str = run_time.strftime("%Y-%m-%d %H:00")
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+def get_latest_cycle_utc(hours_back=2):
+    """Return the most recent 00z or 12z UTC cycle."""
+    now = datetime.now(timezone.utc) - timedelta(hours=hours_back)
+    hour = 12 if now.hour >= 12 else 0
+    return datetime(now.year, now.month, now.day, hour, 0)
 
-# Parameter configurations (single GRIB2 fields + derived fields)
-JOBS = [
-    # --- HRRR (0–18h, fast storm timing & nowcasting) ---
-    {"model": "hrrr", "product": "sfc", "param": "refc",     "type": "single", "search": "REFC:entire atmosphere", "hours": [0, 3, 6, 9, 12, 15, 18], "title": "Composite Reflectivity (dBZ)",        "cmap": "turbo"},
-    {"model": "hrrr", "product": "sfc", "param": "t2m_wind", "type": "t2m_wind", "hours": [0, 3, 6, 9, 12, 15, 18], "title": "2m Temp (°F) & 10m Wind Barbs",       "cmap": "RdYlBu_r"},
-    {"model": "hrrr", "product": "sfc", "param": "d2m",      "type": "single", "search": "DPT:2 m above ground",   "hours": [0, 3, 6, 9, 12, 15, 18], "title": "2m Dew Point (°F)",                   "cmap": "BrBG"},
-    {"model": "hrrr", "product": "sfc", "param": "prate_mslp","type": "prate_mslp","hours": [0, 3, 6, 9, 12, 15, 18], "title": "Precip Rate & MSLP (mb)",           "cmap": "YlGnBu"},
-    {"model": "hrrr", "product": "sfc", "param": "feels",    "type": "feels",  "hours": [0, 3, 6, 9, 12, 15, 18], "title": "Wind Chill / Heat Index (°F)",        "cmap": "RdYlBu_r"},
-    {"model": "hrrr", "product": "sfc", "param": "cape",     "type": "single", "search": "CAPE:surface",           "hours": [0, 3, 6, 9, 12, 15, 18], "title": "Surface-Based CAPE (J/kg)",           "cmap": "plasma"},
-    {"model": "hrrr", "product": "sfc", "param": "shear06",  "type": "shear06","hours": [0, 6, 12, 18],           "title": "0-6 km Bulk Shear (kt)",              "cmap": "magma_r"},
-    {"model": "hrrr", "product": "prs", "param": "lr75",     "type": "lr75",   "hours": [0, 6, 12, 18],           "title": "700-500 mb Lapse Rate (°C/km)",       "cmap": "hot_r"},
-    {"model": "hrrr", "product": "sfc", "param": "snow_tot", "type": "single", "search": "WEASD:surface",          "hours": [6, 12, 18],              "title": "Total Snowfall (10:1, in)",           "cmap": "PuBu"},
-    {"model": "hrrr", "product": "sfc", "param": "snod",     "type": "single", "search": "SNOD:surface",           "hours": [0, 6, 12, 18],           "title": "Snow Depth (in)",                     "cmap": "Blues"},
 
-    # --- RRFS (3 km multi-day) ---
-    {"model": "rrfs", "product": "prslev", "param": "refc",     "type": "single",   "search": "REFC:entire atmosphere", "hours": [6, 12, 24, 36, 48], "title": "Composite Reflectivity (dBZ)", "cmap": "turbo"},
-    {"model": "rrfs", "product": "prslev", "param": "t2m_wind", "type": "t2m_wind", "hours": [6, 12, 24, 36, 48], "title": "2m Temp (°F) & 10m Wind Barbs", "cmap": "RdYlBu_r"},
-    {"model": "rrfs", "product": "prslev", "param": "cape",     "type": "single",   "search": "CAPE:surface",           "hours": [6, 12, 24, 36, 48], "title": "Surface-Based CAPE (J/kg)",    "cmap": "plasma"},
-    {"model": "rrfs", "product": "prslev", "param": "snow_tot", "type": "single",   "search": "WEASD:surface",          "hours": [12, 24, 36, 48],    "title": "Total Snowfall (10:1, in)",    "cmap": "PuBu"},
+def safe_herbie_xarray(H, search, **kwargs):
+    """
+    Call H.xarray() and always return a single xarray.Dataset (or raise).
+    Handles cfgrib returning a list of hypercubes.
+    """
+    res = H.xarray(search, remove_grib=False, **kwargs)
+    if isinstance(res, list):
+        if len(res) == 0:
+            raise ValueError(f"Empty dataset list for search={search}")
+        # Merge compatible hypercubes with override to avoid conflicts
+        ds = xr.merge(res, compat="override", join="outer")
+        return ds
+    return res
 
-    # --- REFS (3 km ensemble mean) ---
-    {"model": "refs", "product": "mean", "param": "t2m",  "type": "single", "search": "TMP:2 m above ground",   "hours": [6, 12, 24, 36, 48], "title": "2m Temp Mean (°F)",     "cmap": "RdYlBu_r"},
-    {"model": "refs", "product": "mean", "param": "refc", "type": "single", "search": "REFC:entire atmosphere", "hours": [6, 12, 24, 36, 48], "title": "Sim. Radar Mean (dBZ)", "cmap": "turbo"},
 
-    # --- GFS (Synoptic / week ahead) ---
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "prate_mslp", "type": "prate_mslp", "hours": [6, 12, 24, 48, 72, 120], "title": "Precip Rate & MSLP (mb)",     "cmap": "YlGnBu"},
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "t2m_wind",   "type": "t2m_wind",   "hours": [6, 12, 24, 48, 72, 120], "title": "2m Temp (°F) & 10m Wind",     "cmap": "RdYlBu_r"},
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "d2m",        "type": "single",     "search": "DPT:2 m above ground",   "hours": [6, 12, 24, 48, 72],      "title": "2m Dew Point (°F)",           "cmap": "BrBG"},
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "refc",       "type": "single",     "search": "REFC:entire atmosphere", "hours": [6, 12, 24, 48, 72],      "title": "Composite Reflectivity (dBZ)", "cmap": "turbo"},
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "cape",       "type": "single",     "search": "CAPE:surface",           "hours": [6, 12, 24, 48, 72],      "title": "Surface-Based CAPE (J/kg)",   "cmap": "plasma"},
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "lr75",       "type": "lr75",       "hours": [12, 24, 48, 72],         "title": "700-500 mb Lapse Rate (°C/km)", "cmap": "hot_r"},
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "shear06",    "type": "shear06",    "hours": [12, 24, 48, 72],         "title": "0-6 km Bulk Shear (kt)",      "cmap": "magma_r"},
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "snow_tot",   "type": "single",     "search": "WEASD:surface",          "hours": [12, 24, 48, 72, 120],    "title": "Total Snowfall (10:1, in)",   "cmap": "PuBu"},
-    {"model": "gfs", "product": "pgrb2.0p25", "param": "snod",       "type": "single",     "search": "SNOD:surface",           "hours": [12, 24, 48, 72, 120],    "title": "Snow Depth (in)",             "cmap": "Blues"},
+def get_lat_lon(ds):
+    """Extract 2D or 1D lat/lon arrays normalized to [-180, 180]."""
+    lat_name = "latitude" if "latitude" in ds.coords else "lat"
+    lon_name = "longitude" if "longitude" in ds.coords else "lon"
+    lat = ds[lat_name].values
+    lon = ds[lon_name].values
+    # Convert 0..360 to -180..180 if needed
+    if np.nanmax(lon) > 180:
+        lon = ((lon + 180) % 360) - 180
+    return lon, lat
 
-    # --- GEFS (Global ensemble mean) ---
-    {"model": "gefs", "product": "atmos.5", "param": "t2m",  "type": "single", "search": "TMP:2 m above ground", "hours": [12, 24, 48, 72, 120], "title": "2m Temp Mean (°F)",        "cmap": "RdYlBu_r", "member": "mean"},
-    {"model": "gefs", "product": "atmos.5", "param": "h500", "type": "single", "search": "HGT:500 mb",           "hours": [12, 24, 48, 72, 120], "title": "500 mb Height Mean (dam)", "cmap": "viridis",  "member": "mean"},
 
-    # --- ECMWF Open Data (Euro) ---
-    {"model": "ifs", "product": "oper", "param": "t2m", "type": "single", "search": ":2t:", "hours": [12, 24, 48, 72, 120], "title": "2m Temperature (°F)", "cmap": "RdYlBu_r"},
+def get_var(ds, candidates):
+    """Return the first matching variable as a squeezed 2D numpy array."""
+    for name in candidates:
+        if name in ds.data_vars:
+            arr = ds[name].squeeze().values
+            while arr.ndim > 2:
+                arr = arr[0]
+            return arr
+    raise KeyError(f"None of {candidates} found in {list(ds.data_vars)}")
 
-    # --- NBM (National Blend of Models) ---
-    {"model": "nbm", "product": "co", "param": "t2m", "type": "single", "search": ":TMP:2 m above ground:.*fcst$", "hours": [6, 12, 24, 48, 72], "title": "2m Temperature (°F)", "cmap": "RdYlBu_r"},
-]
 
-if os.path.exists(MANIFEST_PATH):
-    with open(MANIFEST_PATH, "r") as f:
-        manifest = json.load(f)
-else:
-    manifest = {"models": {}}
-
-def fetch_var(H, search):
-    ds = H.xarray(search, remove_grib=False)
-    v = list(ds.data_vars)[0]
-    return ds[v], ds.longitude, ds.latitude
-
-def get_grid_slice(lons, lats, data, extent, stride=1):
-    lon_norm = ((lons + 180) % 360) - 180
-    mask = (lon_norm >= extent[0]) & (lon_norm <= extent[1]) & (lats >= extent[2]) & (lats <= extent[3])
-    return lon_norm, lats, data, mask
-
-def render_region(ax, lons, lats, data, model, param, fxx, title, cmap, vmin, vmax,
-                  u_wind=None, v_wind=None, mslp=None, plot_text=False):
-    lon_norm = ((lons + 180) % 360) - 180
-    ax.set_facecolor("#1e2530")
-    ax.add_feature(cfeature.LAND, facecolor="#f4f6f8", zorder=0)
-    ax.add_feature(cfeature.OCEAN, facecolor="#d9e6f2", zorder=0)
-    ax.add_feature(cfeature.STATES, linewidth=0.8, edgecolor="#333333", zorder=3)
-    ax.add_feature(cfeature.BORDERS, linewidth=1.0, edgecolor="black", zorder=3)
-    ax.add_feature(cfeature.COASTLINE, linewidth=0.8, zorder=3)
-
-    pcm = ax.pcolormesh(
-        lon_norm, lats, data,
-        transform=ccrs.PlateCarree(), cmap=cmap,
-        vmin=vmin, vmax=vmax, shading="auto", zorder=2
+def cleanup_old_runs(model, current_run_str):
+    model_dir = os.path.join(BASE_OUT_DIR, model)
+    if not os.path.isdir(model_dir):
+        return
+    runs = sorted(
+        d for d in os.listdir(model_dir) if os.path.isdir(os.path.join(model_dir, d))
     )
+    if current_run_str in runs:
+        for old in runs:
+            if old != current_run_str:
+                shutil.rmtree(os.path.join(model_dir, old), ignore_errors=True)
 
-    if mslp is not None:
-        levels = np.arange(956, 1052, 4)
-        cs = ax.contour(lon_norm, lats, mslp, levels=levels, colors="black", linewidths=0.9, transform=ccrs.PlateCarree(), zorder=4)
-        ax.clabel(cs, inline=True, fontsize=7, fmt="%d")
 
-    if u_wind is not None and v_wind is not None:
-        extent = ax.get_extent(crs=ccrs.PlateCarree())
-        ny, nx = data.shape
-        # Dynamic skip so barbs stay readable at any zoom
-        skip = max(1, int(min(ny, nx) / 14))
-        ax.barbs(
-            lon_norm[::skip, ::skip], lats[::skip, ::skip],
-            u_wind[::skip, ::skip], v_wind[::skip, ::skip],
-            length=5, linewidth=0.6, color="#111111", transform=ccrs.PlateCarree(), zorder=5
-        )
+def make_base_ax(extent):
+    fig = plt.figure(figsize=(10, 6.5), dpi=120)
+    ax = fig.add_subplot(1, 1, 1, projection=ccrs.PlateCarree())
+    ax.set_extent(extent, crs=ccrs.PlateCarree())
+    ax.add_feature(cfeature.LAND.with_scale("50m"), facecolor="#f4f4f0", zorder=0)
+    ax.add_feature(cfeature.OCEAN.with_scale("50m"), facecolor="#dce9f5", zorder=0)
+    ax.add_feature(cfeature.COASTLINE.with_scale("50m"), linewidth=0.6, zorder=3)
+    ax.add_feature(cfeature.BORDERS.with_scale("50m"), linewidth=0.7, zorder=3)
+    ax.add_feature(cfeature.STATES.with_scale("50m"), linewidth=0.45, edgecolor="#555555", zorder=3)
+    return fig, ax
 
-    if plot_text:
-        extent = ax.get_extent(crs=ccrs.PlateCarree())
-        ny, nx = data.shape
-        step = max(1, int(min(ny, nx) / 11))
-        for i in range(0, ny, step):
-            for j in range(0, nx, step):
-                lo, la, val = float(lon_norm.values[i, j]), float(lats.values[i, j]), float(data.values[i, j])
-                if extent[0] <= lo <= extent[1] and extent[2] <= la <= extent[3] and np.isfinite(val):
-                    ax.text(lo, la, f"{val:.0f}", fontsize=6.5, fontweight="bold",
-                            color="black", ha="center", va="center",
-                            bbox=dict(boxstyle="round,pad=0.1", fc="white", alpha=0.55, ec="none"),
-                            transform=ccrs.PlateCarree(), zorder=6)
-    return pcm
 
-def save_all_regions(lons, lats, data, model, param, fxx, title, cmap, vmin=None, vmax=None,
-                     u_wind=None, v_wind=None, mslp=None, plot_text=False):
-    run_dir = os.path.join(OUT_ROOT, model, run_id)
-    os.makedirs(run_dir, exist_ok=True)
-    valid_utc = run_time + timedelta(hours=fxx)
-    valid_cst = valid_utc.astimezone(CST)
+def plot_all_domains(model, run_str, fxx, param, lon, lat, data, title, unit, cmap, levels, contour_data=None, wind_uv=None):
+    out_dir = os.path.join(BASE_OUT_DIR, model, run_str)
+    os.makedirs(out_dir, exist_ok=True)
 
-    for reg_name, extent in REGIONS.items():
-        fig = plt.figure(figsize=(10, 6.5), dpi=120, facecolor="#14181f")
-        ax = plt.axes(projection=ccrs.PlateCarree())
-        ax.set_extent(extent, crs=ccrs.PlateCarree())
-
-        pcm = render_region(ax, lons, lats, data, model, param, fxx, title, cmap, vmin, vmax,
-                            u_wind=u_wind, v_wind=v_wind, mslp=mslp, plot_text=plot_text)
-        cbar = plt.colorbar(pcm, ax=ax, shrink=0.78, pad=0.02, label=title)
-        cbar.ax.yaxis.label.set_color("#e6edf3")
-        cbar.ax.tick_params(colors="#e6edf3")
-
-        ax.set_title(
-            f"{model.upper()} | {title} | Init: {run_time:%m/%d %HZ} | F{fxx:03d}\n"
-            f"Valid: {valid_cst:%a %m/%d %I:%M %p} CST ({valid_utc:%HZ})",
-            fontsize=11, fontweight="bold", color="#e6edf3", pad=10
-        )
-        out_path = os.path.join(run_dir, f"{param}_{reg_name}_f{fxx:03d}.png")
-        plt.savefig(out_path, bbox_inches="tight", pad_inches=0.12, facecolor=fig.get_facecolor())
-        plt.close(fig)
-
-updated_models = {}
-
-for job in JOBS:
-    m, p, jtype = job["model"], job["param"], job["type"]
-    kwargs = {"model": m, "product": job["product"], "priority": ["aws"]}
-    if "member" in job:
-        kwargs["member"] = job["member"]
-
-    for fxx in job["hours"]:
+    for domain_name, extent in DOMAINS.items():
+        out_path = os.path.join(out_dir, f"{param}_{domain_name}_f{fxx:03d}.png")
+        fig, ax = make_base_ax(extent)
         try:
-            H = Herbie(run_str, fxx=fxx, **kwargs)
-            if jtype == "single":
-                data, lons, lats = fetch_var(H, job["search"])
-                vmin, vmax = None, None
-                if p in ("t2m", "d2m"):
-                    data = (data - 273.15) * 9 / 5 + 32
-                    vmin, vmax = (0, 85) if p == "t2m" else (0, 75)
-                elif p == "refc":
-                    data = data.where(data >= 5)
-                    vmin, vmax = 0, 70
-                elif p == "cape":
-                    data = data.where(data >= 50)
-                    vmin, vmax = 0, 4000
-                elif p == "snow_tot":
-                    data = (data / 2.54)  # kg/m² (~mm liquid) -> inches at 10:1
-                    data = data.where(data >= 0.1)
-                    vmin, vmax = 0, 18
-                elif p == "snod":
-                    data = data * 39.3701  # meters -> inches
-                    data = data.where(data >= 0.1)
-                    vmin, vmax = 0, 24
-                elif p == "h500":
-                    data = data / 10.0
-                    vmin, vmax = 480, 600
-                save_all_regions(lons, lats, data, m, p, fxx, job["title"], job["cmap"], vmin, vmax)
+            cf = ax.contourf(
+                lon,
+                lat,
+                data,
+                levels=levels,
+                cmap=cmap,
+                extend="both",
+                transform=ccrs.PlateCarree(),
+                zorder=1,
+            )
+            cbar = fig.colorbar(cf, ax=ax, orientation="horizontal", pad=0.03, aspect=40, shrink=0.88)
+            cbar.set_label(unit, fontsize=9)
 
-            elif jtype == "t2m_wind":
-                t2m, lons, lats = fetch_var(H, "TMP:2 m above ground")
-                u10, _, _ = fetch_var(H, "UGRD:10 m above ground")
-                v10, _, _ = fetch_var(H, "VGRD:10 m above ground")
-                t_f = (t2m - 273.15) * 9 / 5 + 32
-                save_all_regions(lons, lats, t_f, m, p, fxx, job["title"], job["cmap"], 0, 90,
-                                 u_wind=u10 * 1.94384, v_wind=v10 * 1.94384, plot_text=True)
+            if contour_data is not None:
+                c_arr, c_levels, c_color = contour_data
+                cs = ax.contour(
+                    lon,
+                    lat,
+                    c_arr,
+                    levels=c_levels,
+                    colors=c_color,
+                    linewidths=0.7,
+                    transform=ccrs.PlateCarree(),
+                    zorder=2,
+                )
+                ax.clabel(cs, inline=True, fontsize=7, fmt="%d")
 
-            elif jtype == "prate_mslp":
-                pr, lons, lats = fetch_var(H, "PRATE:surface")
-                mslp_key = "MSLMA:mean sea level" if m == "hrrr" else "PRMSL:mean sea level"
-                mslp, _, _ = fetch_var(H, mslp_key)
-                pr_inhr = (pr * 3600 / 25.4).where((pr * 3600 / 25.4) >= 0.01)
-                save_all_regions(lons, lats, pr_inhr, m, p, fxx, job["title"], job["cmap"], 0, 1.5, mslp=mslp / 100.0)
+            if wind_uv is not None:
+                u, v = wind_uv
+                # Thin barbs based on grid size
+                ny, nx = u.shape
+                step = max(1, min(ny, nx) // 22)
+                if lon.ndim == 1:
+                    lon2d, lat2d = np.meshgrid(lon, lat)
+                else:
+                    lon2d, lat2d = lon, lat
+                ax.barbs(
+                    lon2d[::step, ::step],
+                    lat2d[::step, ::step],
+                    u[::step, ::step],
+                    v[::step, ::step],
+                    length=4.5,
+                    linewidth=0.5,
+                    color="#222222",
+                    transform=ccrs.PlateCarree(),
+                    zorder=4,
+                )
 
-            elif jtype == "feels":
-                t2m, lons, lats = fetch_var(H, "TMP:2 m above ground")
-                u10, _, _ = fetch_var(H, "UGRD:10 m above ground")
-                v10, _, _ = fetch_var(H, "VGRD:10 m above ground")
-                t_f = (t2m - 273.15) * 9 / 5 + 32
-                w_mph = np.sqrt(u10**2 + v10**2) * 2.23694
-                # NWS Wind Chill formula (applies where T <= 50F and wind >= 3 mph)
-                wc = 35.74 + 0.6215 * t_f - 35.75 * (w_mph ** 0.16) + 0.4275 * t_f * (w_mph ** 0.16)
-                feels = np.where((t_f <= 50) & (w_mph >= 3), wc, t_f)
-                save_all_regions(lons, lats, t2m.copy(data=feels), m, p, fxx, job["title"], job["cmap"], -20, 95)
+            ax.set_title(
+                f"{model.upper()} | {run_str} | F{fxx:03d} | {title}",
+                fontsize=11,
+                fontweight="bold",
+                pad=8,
+            )
+            fig.savefig(out_path, bbox_inches="tight", pad_inches=0.1)
+        finally:
+            plt.close(fig)
 
-            elif jtype == "shear06":
-                u500, lons, lats = fetch_var(H, "UGRD:500 mb")
-                v500, _, _ = fetch_var(H, "VGRD:500 mb")
-                u10, _, _ = fetch_var(H, "UGRD:10 m above ground")
-                v10, _, _ = fetch_var(H, "VGRD:10 m above ground")
-                shear_kt = np.sqrt((u500 - u10)**2 + (v500 - v10)**2) * 1.94384
-                save_all_regions(lons, lats, shear_kt, m, p, fxx, job["title"], job["cmap"], 0, 80)
 
-            elif jtype == "lr75":
-                t700, lons, lats = fetch_var(H, "TMP:700 mb")
-                t500, _, _ = fetch_var(H, "TMP:500 mb")
-                z700, _, _ = fetch_var(H, "HGT:700 mb")
-                z500, _, _ = fetch_var(H, "HGT:500 mb")
-                lr = (t700 - t500) / ((z500 - z700) / 1000.0)
-                save_all_regions(lons, lats, lr, m, p, fxx, job["title"], job["cmap"], 4.0, 9.5)
+# ---------------------------------------------------------------------------
+# Model Runners
+# ---------------------------------------------------------------------------
+def run_hrrr(run_dt, run_str):
+    cfg = MODELS_CONFIG["hrrr"]
+    for fxx in cfg["fxx_main"]:
+        H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
 
-            updated_models.setdefault(m, {}).setdefault(p, set()).add(fxx)
+        # 1. REFC
+        try:
+            ds = safe_herbie_xarray(H, ":REFC:entire atmosphere")
+            lon, lat = get_lat_lon(ds)
+            refc = get_var(ds, ["refc"])
+            refc = np.where(refc < 5, np.nan, refc)
+            plot_all_domains(
+                "hrrr", run_str, fxx, "refc", lon, lat, refc,
+                "Composite Reflectivity", "dBZ", "turbo", np.arange(5, 75, 5),
+            )
         except Exception as e:
-            print(f"Skipped {m} {p} F{fxx:03d}: {e}")
+            print(f"Skipped hrrr refc F{fxx:03d}: {e}")
 
-for m, params_map in updated_models.items():
-    m_entry = manifest["models"].setdefault(m, {})
-    m_entry[run_id] = {p: sorted(list(hrs)) for p, hrs in params_map.items()}
-    sorted_runs = sorted(m_entry.keys(), reverse=True)
-    for old_run in sorted_runs[MAX_RUNS_KEEP:]:
-        del m_entry[old_run]
-        old_dir = os.path.join(OUT_ROOT, m, old_run)
-        if os.path.exists(old_dir):
-            shutil.rmtree(old_dir)
+        # 2. T2M & Wind
+        try:
+            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+            ds_u = safe_herbie_xarray(H, ":UGRD:10 m above ground")
+            ds_v = safe_herbie_xarray(H, ":VGRD:10 m above ground")
+            lon, lat = get_lat_lon(ds_t)
+            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
+            u_kt = get_var(ds_u, ["u10", "u"]) * 1.94384
+            v_kt = get_var(ds_v, ["v10", "v"]) * 1.94384
+            plot_all_domains(
+                "hrrr", run_str, fxx, "t2m_wind", lon, lat, t2m_f,
+                "2m Temp (°F) & 10m Wind (kt)", "°F", "coolwarm", np.arange(-10, 105, 5),
+                wind_uv=(u_kt, v_kt),
+            )
+        except Exception as e:
+            print(f"Skipped hrrr t2m_wind F{fxx:03d}: {e}")
 
-with open(MANIFEST_PATH, "w") as f:
-    json.dump(manifest, f, indent=2)
+        # 3. PRATE & MSLP
+        try:
+            ds_p = safe_herbie_xarray(H, ":(PRATE|MSLMA):")
+            lon, lat = get_lat_lon(ds_p)
+            prate = get_var(ds_p, ["prate"]) * 3600 / 25.4  # in/hr
+            mslp = get_var(ds_p, ["mslma", "prmsl"]) / 100.0
+            prate = np.where(prate < 0.01, np.nan, prate)
+            plot_all_domains(
+                "hrrr", run_str, fxx, "prate_mslp", lon, lat, prate,
+                "Precip Rate (in/hr) & MSLP (hPa)", "in/hr", "YlGnBu",
+                [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0],
+                contour_data=(mslp, np.arange(960, 1048, 4), "#222222"),
+            )
+        except Exception as e:
+            print(f"Skipped hrrr prate_mslp F{fxx:03d}: {e}")
+
+        # 4. CAPE
+        try:
+            ds_c = safe_herbie_xarray(H, ":CAPE:surface")
+            lon, lat = get_lat_lon(ds_c)
+            cape = get_var(ds_c, ["cape"])
+            cape = np.where(cape < 50, np.nan, cape)
+            plot_all_domains(
+                "hrrr", run_str, fxx, "cape", lon, lat, cape,
+                "SBCAPE (J/kg)", "J/kg", "YlOrRd",
+                [100, 250, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000],
+            )
+        except Exception as e:
+            print(f"Skipped hrrr cape F{fxx:03d}: {e}")
+
+        # 5. SRH 0-3 km
+        try:
+            ds_s = safe_herbie_xarray(H, ":HLCY:3000-0 m")
+            lon, lat = get_lat_lon(ds_s)
+            srh = get_var(ds_s, ["hlcy"])
+            plot_all_domains(
+                "hrrr", run_str, fxx, "srh3", lon, lat, srh,
+                "0-3 km SRH (m²/s²)", "m²/s²", "PuRd", np.arange(0, 550, 50),
+            )
+        except Exception as e:
+            print(f"Skipped hrrr srh3 F{fxx:03d}: {e}")
+
+        # 6. D2M
+        try:
+            ds_d = safe_herbie_xarray(H, ":DPT:2 m above ground")
+            lon, lat = get_lat_lon(ds_d)
+            d2m_f = (get_var(ds_d, ["d2m", "dpt"]) - 273.15) * 9 / 5 + 32
+            plot_all_domains(
+                "hrrr", run_str, fxx, "d2m", lon, lat, d2m_f,
+                "2m Dew Point (°F)", "°F", "BrBG", np.arange(0, 82, 4),
+            )
+        except Exception as e:
+            print(f"Skipped hrrr d2m F{fxx:03d}: {e}")
+
+    # Extra hours: SNOD & Snow Tot
+    for fxx in cfg["fxx_extra"]:
+        H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
+        try:
+            ds_sd = safe_herbie_xarray(H, ":SNOD:surface")
+            lon, lat = get_lat_lon(ds_sd)
+            snod_in = get_var(ds_sd, ["sde", "snod"]) * 39.3701
+            snod_in = np.where(snod_in < 0.25, np.nan, snod_in)
+            plot_all_domains(
+                "hrrr", run_str, fxx, "snod", lon, lat, snod_in,
+                "Snow Depth (in)", "in", "Blues",
+                [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
+            )
+        except Exception as e:
+            print(f"Skipped hrrr snod F{fxx:03d}: {e}")
+
+        if fxx > 0:
+            try:
+                ds_st = safe_herbie_xarray(H, ":WEASD:surface")
+                lon, lat = get_lat_lon(ds_st)
+                # 10:1 baseline in inches from kg/m^2
+                snow_in = get_var(ds_st, ["sdwe", "weasd"]) / 25.4 * 10.0
+                snow_in = np.where(snow_in < 0.25, np.nan, snow_in)
+                plot_all_domains(
+                    "hrrr", run_str, fxx, "snow_tot", lon, lat, snow_in,
+                    "Total Snowfall 10:1 (in)", "in", "PuBu",
+                    [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
+                )
+            except Exception as e:
+                print(f"Skipped hrrr snow_tot F{fxx:03d}: {e}")
+
+
+def run_rrfs(run_dt, run_str):
+    cfg = MODELS_CONFIG["rrfs"]
+    for fxx in cfg["fxx_main"]:
+        H = Herbie(run_dt, model="rrfs", product="prslev", fxx=fxx)
+        try:
+            ds = safe_herbie_xarray(H, ":REFC:")
+            lon, lat = get_lat_lon(ds)
+            refc = get_var(ds, ["refc"])
+            refc = np.where(refc < 5, np.nan, refc)
+            plot_all_domains(
+                "rrfs", run_str, fxx, "refc", lon, lat, refc,
+                "Composite Reflectivity", "dBZ", "turbo", np.arange(5, 75, 5),
+            )
+        except Exception as e:
+            print(f"Skipped rrfs refc F{fxx:03d}: {e}")
+
+        try:
+            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+            lon, lat = get_lat_lon(ds_t)
+            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
+            plot_all_domains(
+                "rrfs", run_str, fxx, "t2m", lon, lat, t2m_f,
+                "2m Temperature (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
+            )
+        except Exception as e:
+            print(f"Skipped rrfs t2m F{fxx:03d}: {e}")
+
+
+def run_refs(run_dt, run_str):
+    cfg = MODELS_CONFIG["refs"]
+    for fxx in cfg["fxx_main"]:
+        H = Herbie(run_dt, model="refs", product="mean", fxx=fxx)
+        try:
+            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+            lon, lat = get_lat_lon(ds_t)
+            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
+            plot_all_domains(
+                "refs", run_str, fxx, "t2m", lon, lat, t2m_f,
+                "REFS Mean 2m Temp (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
+            )
+        except Exception as e:
+            print(f"Skipped refs t2m F{fxx:03d}: {e}")
+
+
+def run_gfs(run_dt, run_str):
+    cfg = MODELS_CONFIG["gfs"]
+    for fxx in cfg["fxx_main"]:
+        H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
+
+        try:
+            ds_p = safe_herbie_xarray(H, ":(PRATE|PRMSL):")
+            lon, lat = get_lat_lon(ds_p)
+            prate = get_var(ds_p, ["prate"]) * 3600 / 25.4
+            mslp = get_var(ds_p, ["prmsl", "mslma"]) / 100.0
+            prate = np.where(prate < 0.01, np.nan, prate)
+            plot_all_domains(
+                "gfs", run_str, fxx, "prate_mslp", lon, lat, prate,
+                "Precip Rate (in/hr) & MSLP (hPa)", "in/hr", "YlGnBu",
+                [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0],
+                contour_data=(mslp, np.arange(960, 1048, 4), "#222222"),
+            )
+        except Exception as e:
+            print(f"Skipped gfs prate_mslp F{fxx:03d}: {e}")
+
+        try:
+            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+            ds_u = safe_herbie_xarray(H, ":UGRD:10 m above ground")
+            ds_v = safe_herbie_xarray(H, ":VGRD:10 m above ground")
+            lon, lat = get_lat_lon(ds_t)
+            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
+            u_kt = get_var(ds_u, ["u10", "u"]) * 1.94384
+            v_kt = get_var(ds_v, ["v10", "v"]) * 1.94384
+            plot_all_domains(
+                "gfs", run_str, fxx, "t2m_wind", lon, lat, t2m_f,
+                "2m Temp (°F) & 10m Wind (kt)", "°F", "coolwarm", np.arange(-10, 105, 5),
+                wind_uv=(u_kt, v_kt),
+            )
+        except Exception as e:
+            print(f"Skipped gfs t2m_wind F{fxx:03d}: {e}")
+
+        if fxx <= 72:
+            try:
+                ds_r = safe_herbie_xarray(H, ":REFC:entire atmosphere")
+                lon, lat = get_lat_lon(ds_r)
+                refc = get_var(ds_r, ["refc"])
+                refc = np.where(refc < 5, np.nan, refc)
+                plot_all_domains(
+                    "gfs", run_str, fxx, "refc", lon, lat, refc,
+                    "Composite Reflectivity", "dBZ", "turbo", np.arange(5, 75, 5),
+                )
+            except Exception as e:
+                print(f"Skipped gfs refc F{fxx:03d}: {e}")
+
+            try:
+                ds_c = safe_herbie_xarray(H, ":CAPE:surface")
+                lon, lat = get_lat_lon(ds_c)
+                cape = get_var(ds_c, ["cape"])
+                cape = np.where(cape < 50, np.nan, cape)
+                plot_all_domains(
+                    "gfs", run_str, fxx, "cape", lon, lat, cape,
+                    "SBCAPE (J/kg)", "J/kg", "YlOrRd",
+                    [100, 250, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000],
+                )
+            except Exception as e:
+                print(f"Skipped gfs cape F{fxx:03d}: {e}")
+
+    for fxx in cfg["fxx_extra"]:
+        H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
+        try:
+            ds_sd = safe_herbie_xarray(H, ":SNOD:surface")
+            lon, lat = get_lat_lon(ds_sd)
+            snod_in = get_var(ds_sd, ["sde", "snod"]) * 39.3701
+            snod_in = np.where(snod_in < 0.25, np.nan, snod_in)
+            plot_all_domains(
+                "gfs", run_str, fxx, "snod", lon, lat, snod_in,
+                "Snow Depth (in)", "in", "Blues",
+                [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
+            )
+        except Exception as e:
+            print(f"Skipped gfs snod F{fxx:03d}: {e}")
+
+
+def run_gefs(run_dt, run_str):
+    cfg = MODELS_CONFIG["gefs"]
+    for fxx in cfg["fxx_main"]:
+        H = Herbie(run_dt, model="gefs", product="atmos.5", member="avg", fxx=fxx)
+        try:
+            ds_h = safe_herbie_xarray(H, ":HGT:500 mb")
+            lon, lat = get_lat_lon(ds_h)
+            h500 = get_var(ds_h, ["gh", "z"]) / 10.0  # dam
+            plot_all_domains(
+                "gefs", run_str, fxx, "h500", lon, lat, h500,
+                "500 mb Height Mean (dam)", "dam", "viridis", np.arange(492, 600, 6),
+            )
+        except Exception as e:
+            print(f"Skipped gefs h500 F{fxx:03d}: {e}")
+
+        try:
+            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+            lon, lat = get_lat_lon(ds_t)
+            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
+            plot_all_domains(
+                "gefs", run_str, fxx, "t2m", lon, lat, t2m_f,
+                "2m Temp Mean (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
+            )
+        except Exception as e:
+            print(f"Skipped gefs t2m F{fxx:03d}: {e}")
+
+
+def run_ifs(run_dt, run_str):
+    cfg = MODELS_CONFIG["ifs"]
+    for fxx in cfg["fxx_main"]:
+        try:
+            H = Herbie(run_dt, model="ifs", product="oper", fxx=fxx)
+            if H.idx is None:
+                print(f"Skipped ifs t2m F{fxx:03d}: index not yet available")
+                continue
+            ds_t = safe_herbie_xarray(H, ":2t:")
+            lon, lat = get_lat_lon(ds_t)
+            t2m_f = (get_var(ds_t, ["t2m", "2t"]) - 273.15) * 9 / 5 + 32
+            plot_all_domains(
+                "ifs", run_str, fxx, "t2m", lon, lat, t2m_f,
+                "IFS 2m Temp (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
+            )
+        except Exception as e:
+            print(f"Skipped ifs t2m F{fxx:03d}: {e}")
+
+
+def run_nbm(run_dt, run_str):
+    cfg = MODELS_CONFIG["nbm"]
+    for fxx in cfg["fxx_main"]:
+        H = Herbie(run_dt, model="nbm", product="co", fxx=fxx)
+        try:
+            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+            lon, lat = get_lat_lon(ds_t)
+            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
+            plot_all_domains(
+                "nbm", run_str, fxx, "t2m", lon, lat, t2m_f,
+                "NBM 2m Temp (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
+            )
+        except Exception as e:
+            print(f"Skipped nbm t2m F{fxx:03d}: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+def main():
+    run_dt = get_latest_cycle_utc()
+    run_str = run_dt.strftime("%Y-%m-%d_%Hz")
+    print(f"Building weather model maps for cycle: {run_str}")
+
+    runners = [
+        ("hrrr", run_hrrr),
+        ("rrfs", run_rrfs),
+        ("refs", run_refs),
+        ("gfs", run_gfs),
+        ("gefs", run_gefs),
+        ("ifs", run_ifs),
+        ("nbm", run_nbm),
+    ]
+
+    for model_name, fn in runners:
+        print(f"--- Running {model_name.upper()} ---")
+        fn(run_dt, run_str)
+        cleanup_old_runs(model_name, run_str)
+
+
+if __name__ == "__main__":
+    main()
