@@ -205,30 +205,35 @@
 
     const PARAM_GROUPS = {
       "Surface & Precipitation": {
-        t2m_wind:   "2m Temp (°F) & Wind Barbs",
-        t2m:        "2m Temperature (°F)",
-        d2m:        "2m Dew Point (°F)",
-        feels:      "Wind Chill / Heat Index (°F)",
-        prate_mslp: "Precip Rate & MSLP (mb)",
-        refc:       "Composite Reflectivity (dBZ)"
+        t2m:          "2m Temperature (°F)",
+        t2m_wind:     "2m Temp (°F) & Wind Barbs",
+        d2m:          "2m Dew Point (°F)",
+        feels:        "Wind Chill / Heat Index (°F)",
+        ptype_rate:   "Precip Type, Rate & MSLP",
+        prate_mslp:   "Precip Rate & MSLP (mb)",
+        refc:         "Composite Reflectivity (dBZ)"
       },
       "Winter Weather": {
-        snow_tot:   "Total Snowfall (10:1, in)",
-        snod:       "Snow Depth (in)"
+        snow_tot:     "Total Snowfall (10:1, in)",
+        snow_kuchera: "Total Snowfall (Kuchera, in)",
+        snod:         "Snow Depth (in)"
       },
       "Severe Weather": {
-        cape:       "Surface-Based CAPE (J/kg)",
-        shear06:    "0-6 km Bulk Shear (kt)",
-        lr75:       "700-500 mb Lapse Rate (°C/km)"
+        cape:         "Surface-Based CAPE (J/kg)",
+        mucape:       "Most Unstable CAPE (J/kg)",
+        lr03_cape:    "0-3 km Lapse Rate (CAPE > 500)",
+        lr75:         "700-500 mb Lapse Rate (°C/km)",
+        shear06:      "Bulk Shear: Sfc-500 mb (kt)",
+        srh3:         "0-3 km SRH (m²/s²)"
       },
       "Upper Air": {
-        t850:       "850 mb Temp (°C)",
-        h500:       "500 mb Height (dam)"
+        t850:         "850 mb Temp (°C)",
+        h500:         "500 mb Height (dam)"
       }
     };
 
     let manifest = null;
-    let state = { model: "hrrr", region: "ohio", run: "", param: "t2m_wind", hrIdx: 0, tzOffset: -6, tzName: "CST" };
+    let state = { model: "hrrr", region: "ohio", run: "", param: "t2m", hrIdx: 0, tzOffset: -6, tzName: "CST" };
 
     const el = id => document.getElementById(id);
 
