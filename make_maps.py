@@ -94,6 +94,7 @@ def get_lat_lon(ds):
 
 
 def normalize_grid(lon, lat, *arrays):
+    """Sort 1D longitudes ascending after 0..360 -> -180..180 wrap."""
     out = list(arrays)
     if lon.ndim == 1 and np.any(np.diff(lon) < 0):
         idx = np.argsort(lon)
@@ -149,6 +150,12 @@ def calc_rh_from_t_td_c(t_c, td_c):
     return np.clip(100.0 * (e / es), 0.0, 100.0)
 
 
+def calc_kuchera_ratio(t_sfc_c):
+    """Approximate Kuchera snow-to-liquid ratio from temperature (°C)."""
+    slr = np.where(t_sfc_c > -2.0, 10.0, 12.0 + 2.0 * (-2.0 - t_sfc_c))
+    return np.clip(slr, 5.0, 22.0)
+
+
 def cleanup_old_runs(model, current_run_str):
     model_dir = os.path.join(BASE_OUT_DIR, model)
     if not os.path.isdir(model_dir):
@@ -170,8 +177,59 @@ def make_base_ax(extent):
     ax.add_feature(cfeature.OCEAN.with_scale("50m"), facecolor="#dce9f5", zorder=0)
     ax.add_feature(cfeature.COASTLINE.with_scale("50m"), linewidth=0.6, zorder=3)
     ax.add_feature(cfeature.BORDERS.with_scale("50m"), linewidth=0.7, zorder=3)
-    ax.add_feature(cfeature.STATES.with_scale("50m"), linewidth=0.45, edgecolor="#555555", zorder=3)
+    ax.add_feature(
+        cfeature.STATES.with_scale("50m"),
+        linewidth=0.45,
+        edgecolor="#444444",
+        zorder=3,
+    )
     return fig, ax
+
+
+def plot_grid_numbers(ax, lon, lat, data, extent, target_cols=12, target_rows=9):
+    """Plot clean integer value labels inside the current domain extent."""
+    lon_min, lon_max, lat_min, lat_max = extent
+    if lon.ndim == 1:
+        lon2d, lat2d = np.meshgrid(lon, lat)
+    else:
+        lon2d, lat2d = lon, lat
+
+    mask = (
+        (lon2d >= lon_min + 0.2)
+        & (lon2d <= lon_max - 0.2)
+        & (lat2d >= lat_min + 0.2)
+        & (lat2d <= lat_max - 0.2)
+        & np.isfinite(data)
+    )
+    if not np.any(mask):
+        return
+
+    dlon = (lon_max - lon_min) / target_cols
+    dlat = (lat_max - lat_min) / target_rows
+    placed = set()
+
+    y_idx, x_idx = np.where(mask)
+    stride = max(1, len(y_idx) // 3500)
+    for yi, xi in zip(y_idx[::stride], x_idx[::stride]):
+        lx = lon2d[yi, xi]
+        ly = lat2d[yi, xi]
+        bin_key = (int((lx - lon_min) / dlon), int((ly - lat_min) / dlat))
+        if bin_key in placed:
+            continue
+        placed.add(bin_key)
+        val = int(round(data[yi, xi]))
+        ax.text(
+            lx,
+            ly,
+            f"{val}",
+            fontsize=7.2,
+            fontweight="bold",
+            color="#111111",
+            ha="center",
+            va="center",
+            transform=ccrs.PlateCarree(),
+            zorder=5,
+        )
 
 
 def plot_all_domains(
@@ -187,14 +245,17 @@ def plot_all_domains(
     cmap,
     levels,
     contour_data=None,
+    contour_dashed=None,
     wind_uv=None,
+    show_numbers=False,
 ):
     c_arr = contour_data[0] if contour_data is not None else None
+    d_arr = contour_dashed[0] if contour_dashed is not None else None
     u_arr = wind_uv[0] if wind_uv is not None else None
     v_arr = wind_uv[1] if wind_uv is not None else None
 
-    lon, lat, data, c_arr, u_arr, v_arr = normalize_grid(
-        lon, lat, data, c_arr, u_arr, v_arr
+    lon, lat, data, c_arr, d_arr, u_arr, v_arr = normalize_grid(
+        lon, lat, data, c_arr, d_arr, u_arr, v_arr
     )
 
     out_dir = os.path.join(BASE_OUT_DIR, model, run_str)
@@ -227,11 +288,26 @@ def plot_all_domains(
                     c_arr,
                     levels=c_levels,
                     colors=c_color,
-                    linewidths=0.7,
+                    linewidths=0.75,
                     transform=ccrs.PlateCarree(),
                     zorder=2,
                 )
-                ax.clabel(cs, inline=True, fontsize=7, fmt="%d")
+                ax.clabel(cs, inline=True, fontsize=6.8, fmt="%d")
+
+            if contour_dashed is not None and d_arr is not None:
+                _, d_levels, d_colors = contour_dashed
+                ds_c = ax.contour(
+                    lon,
+                    lat,
+                    d_arr,
+                    levels=d_levels,
+                    colors=d_colors,
+                    linewidths=0.75,
+                    linestyles="dashed",
+                    transform=ccrs.PlateCarree(),
+                    zorder=2,
+                )
+                ax.clabel(ds_c, inline=True, fontsize=6.5, fmt="%d")
 
             if wind_uv is not None and u_arr is not None and v_arr is not None:
                 ny, nx = u_arr.shape
@@ -246,11 +322,14 @@ def plot_all_domains(
                     u_arr[::step, ::step],
                     v_arr[::step, ::step],
                     length=4.5,
-                    linewidth=0.5,
-                    color="#222222",
+                    linewidth=0.55,
+                    color="#1a1a1a",
                     transform=ccrs.PlateCarree(),
                     zorder=4,
                 )
+
+            if show_numbers:
+                plot_grid_numbers(ax, lon, lat, data, extent)
 
             ax.set_title(
                 f"{model.upper()} | {run_str} | F{fxx:03d} | {title}",
@@ -264,295 +343,363 @@ def plot_all_domains(
 
 
 # ---------------------------------------------------------------------------
+# Categorical Precipitation Type Overlay (Rain / Snow / Frzr / Sleet)
+# ---------------------------------------------------------------------------
+def _plot_categorical_ptype(ax, lon, lat, prate, rain_mask, snow_mask, frzr_mask, sleet_mask):
+    levels = [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
+    layers = [
+        (rain_mask, "Greens"),
+        (snow_mask, "Blues"),
+        (frzr_mask, "RdPu"),
+        (sleet_mask, "Oranges"),
+    ]
+    for mask, cmap in layers:
+        if mask is None:
+            continue
+        vals = np.where(mask & (prate >= 0.01), prate, np.nan)
+        if np.any(np.isfinite(vals)):
+            ax.contourf(
+                lon,
+                lat,
+                vals,
+                levels=levels,
+                cmap=cmap,
+                extend="max",
+                transform=ccrs.PlateCarree(),
+                zorder=1,
+            )
+
+
+def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|MSLMA):"):
+    try:
+        ds_p = safe_herbie_xarray(H, ":PRATE:")
+        lon, lat = get_lat_lon(ds_p)
+        prate = get_var(ds_p, ["prate"]) * 3600 / 25.4  # kg/m2/s -> in/hr
+
+        rain_m = snow_m = frzr_m = sleet_m = None
+        try:
+            ds_c = safe_herbie_xarray(H, ":(CRAIN|CSNOW|CFRZR|CICEP):")
+            if any(k in ds_c.data_vars for k in ["crain", "csnow", "cfrzr", "cicep"]):
+                rain_m = get_var(ds_c, ["crain"]) > 0.5 if "crain" in ds_c.data_vars else None
+                snow_m = get_var(ds_c, ["csnow"]) > 0.5 if "csnow" in ds_c.data_vars else None
+                frzr_m = get_var(ds_c, ["cfrzr"]) > 0.5 if "cfrzr" in ds_c.data_vars else None
+                sleet_m = get_var(ds_c, ["cicep"]) > 0.5 if "cicep" in ds_c.data_vars else None
+        except Exception:
+            pass
+
+        if rain_m is None and snow_m is None:
+            try:
+                ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+                t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
+                rain_m = t2m_f > 32.0
+                snow_m = t2m_f <= 32.0
+            except Exception:
+                rain_m = np.ones_like(prate, dtype=bool)
+
+        mslp = thick = None
+        try:
+            ds_m = safe_herbie_xarray(H, mslp_search)
+            mslp = get_var(ds_m, ["prmsl", "mslma"]) / 100.0
+        except Exception:
+            pass
+        try:
+            ds_z1000 = safe_herbie_xarray(H, ":HGT:1000 mb")
+            ds_z500 = safe_herbie_xarray(H, ":HGT:500 mb")
+            thick = (get_var(ds_z500, ["gh", "z"]) - get_var(ds_z1000, ["gh", "z"])) / 10.0
+        except Exception:
+            pass
+
+        # Normalize longitude order for data + masks together
+        lon_orig = lon.copy()
+        lon, lat, prate, mslp, thick = normalize_grid(lon, lat, prate, mslp, thick)
+        if lon_orig.ndim == 1 and np.any(np.diff(lon_orig) < 0):
+            idx = np.argsort(lon_orig)
+            if rain_m is not None and rain_m.shape[1] == len(idx):
+                rain_m = rain_m[:, idx]
+            if snow_m is not None and snow_m.shape[1] == len(idx):
+                snow_m = snow_m[:, idx]
+            if frzr_m is not None and frzr_m.shape[1] == len(idx):
+                frzr_m = frzr_m[:, idx]
+            if sleet_m is not None and sleet_m.shape[1] == len(idx):
+                sleet_m = sleet_m[:, idx]
+
+        out_dir = os.path.join(BASE_OUT_DIR, model, run_str)
+        os.makedirs(out_dir, exist_ok=True)
+
+        for domain_name, extent in DOMAINS.items():
+            out_path = os.path.join(out_dir, f"ptype_rate_{domain_name}_f{fxx:03d}.png")
+            fig, ax = make_base_ax(extent)
+            try:
+                _plot_categorical_ptype(ax, lon, lat, prate, rain_m, snow_m, frzr_m, sleet_m)
+
+                if mslp is not None:
+                    cs = ax.contour(
+                        lon, lat, mslp, levels=np.arange(956, 1052, 2),
+                        colors="#111111", linewidths=0.75, transform=ccrs.PlateCarree(), zorder=2,
+                    )
+                    ax.clabel(cs, inline=True, fontsize=6.8, fmt="%d")
+
+                if thick is not None:
+                    t_levels = np.arange(492, 588, 6)
+                    t_colors = ["#1f4fd8" if lvl <= 540 else "#c82333" for lvl in t_levels]
+                    ds_c = ax.contour(
+                        lon, lat, thick, levels=t_levels, colors=t_colors,
+                        linewidths=0.75, linestyles="dashed", transform=ccrs.PlateCarree(), zorder=2,
+                    )
+                    ax.clabel(ds_c, inline=True, fontsize=6.5, fmt="%d")
+
+                ax.set_title(
+                    f"{model.upper()} | {run_str} | F{fxx:03d} | Precip Type, Rate (in/hr), MSLP & 1000-500 Thickness",
+                    fontsize=10.5, fontweight="bold", pad=8,
+                )
+                fig.savefig(out_path, bbox_inches="tight", pad_inches=0.1)
+            finally:
+                plt.close(fig)
+    except Exception as e:
+        print(f"Skipped {model} ptype_rate F{fxx:03d}: {e}")
+
+
+# ---------------------------------------------------------------------------
+# Reusable Parameter Blocks (Used Across Supported Models)
+# ---------------------------------------------------------------------------
+def plot_temp_dew_feels(model, H, run_str, fxx):
+    try:
+        ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+        lon, lat = get_lat_lon(ds_t)
+        t2m_c = get_var(ds_t, ["t2m", "t"]) - 273.15
+        t2m_f = t2m_c * 9 / 5 + 32
+
+        plot_all_domains(
+            model, run_str, fxx, "t2m", lon, lat, t2m_f,
+            "2m AGL Temperature (°F)", "°F", "RdYlBu_r", np.arange(-20, 110, 5),
+            show_numbers=True,
+        )
+
+        try:
+            ds_u = safe_herbie_xarray(H, ":UGRD:10 m above ground")
+            ds_v = safe_herbie_xarray(H, ":VGRD:10 m above ground")
+            u_ms = get_var(ds_u, ["u10", "u"])
+            v_ms = get_var(ds_v, ["v10", "v"])
+            wind_mph = np.hypot(u_ms, v_ms) * 2.23694
+
+            rh = None
+            try:
+                ds_d = safe_herbie_xarray(H, ":DPT:2 m above ground")
+                d2m_c = get_var(ds_d, ["d2m", "dpt"]) - 273.15
+                plot_all_domains(
+                    model, run_str, fxx, "d2m", lon, lat, d2m_c * 9 / 5 + 32,
+                    "2m Dew Point (°F)", "°F", "BrBG", np.arange(0, 82, 4),
+                )
+                rh = calc_rh_from_t_td_c(t2m_c, d2m_c)
+            except Exception:
+                pass
+
+            feels_f = calc_feels_like_f(t2m_f, rh, wind_mph)
+            plot_all_domains(
+                model, run_str, fxx, "feels", lon, lat, feels_f,
+                "2m Wind Chill / Heat Index (°F)", "°F", "RdYlBu_r",
+                np.arange(-30, 115, 5),
+                show_numbers=True,
+            )
+        except Exception as e:
+            print(f"Skipped {model} feels F{fxx:03d}: {e}")
+    except Exception as e:
+        print(f"Skipped {model} t2m F{fxx:03d}: {e}")
+
+
+def plot_severe_suite(model, H, run_str, fxx):
+    # Composite Reflectivity (broad regex matches HRRR, GFS, and RRFS)
+    try:
+        ds_r = safe_herbie_xarray(H, ":REFC:")
+        lon, lat = get_lat_lon(ds_r)
+        refc_raw = get_var(ds_r, ["refc"])
+        refc = np.where(refc_raw < 5, np.nan, refc_raw)
+        plot_all_domains(
+            model, run_str, fxx, "refc", lon, lat, refc,
+            "Composite Reflectivity", "dBZ", "turbo", np.arange(5, 75, 5),
+        )
+    except Exception as e:
+        print(f"Skipped {model} refc F{fxx:03d}: {e}")
+
+    # SBCAPE
+    sbcape = None
+    try:
+        ds_c = safe_herbie_xarray(H, ":CAPE:surface")
+        lon, lat = get_lat_lon(ds_c)
+        sbcape = get_var(ds_c, ["cape"])
+        plot_all_domains(
+            model, run_str, fxx, "cape", lon, lat, np.where(sbcape < 50, np.nan, sbcape),
+            "Surface-Based CAPE (J/kg)", "J/kg", "YlOrRd",
+            [100, 250, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000],
+        )
+    except Exception as e:
+        print(f"Skipped {model} cape F{fxx:03d}: {e}")
+
+    # MUCAPE (180-0 mb above ground)
+    try:
+        ds_mc = safe_herbie_xarray(H, ":CAPE:180-0 mb above ground")
+        lon, lat = get_lat_lon(ds_mc)
+        mucape = get_var(ds_mc, ["cape"])
+        plot_all_domains(
+            model, run_str, fxx, "mucape", lon, lat, np.where(mucape < 50, np.nan, mucape),
+            "Most Unstable CAPE (J/kg)", "J/kg", "YlOrRd",
+            [100, 250, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000],
+        )
+    except Exception as e:
+        print(f"Skipped {model} mucape F{fxx:03d}: {e}")
+
+    # Lapse Rate 0-3 km AGL (masked where CAPE > 500)
+    try:
+        ds_t2 = safe_herbie_xarray(H, ":TMP:2 m above ground")
+        ds_t700 = safe_herbie_xarray(H, ":TMP:700 mb")
+        lon, lat = get_lat_lon(ds_t700)
+        lr03 = (get_var(ds_t2, ["t2m", "t"]) - get_var(ds_t700, ["t"])) / 3.0
+        if sbcape is not None and sbcape.shape == lr03.shape:
+            lr03 = np.where(sbcape > 500, lr03, np.nan)
+        plot_all_domains(
+            model, run_str, fxx, "lr03_cape", lon, lat, lr03,
+            "0-3 km Lapse Rate (°C/km, CAPE > 500)", "°C/km", "magma_r",
+            np.arange(5.0, 10.0, 0.5),
+        )
+    except Exception as e:
+        print(f"Skipped {model} lr03_cape F{fxx:03d}: {e}")
+
+    # Lapse Rate 700-500 mb
+    try:
+        ds_t700 = safe_herbie_xarray(H, ":TMP:700 mb")
+        ds_t500 = safe_herbie_xarray(H, ":TMP:500 mb")
+        ds_z700 = safe_herbie_xarray(H, ":HGT:700 mb")
+        ds_z500 = safe_herbie_xarray(H, ":HGT:500 mb")
+        lon, lat = get_lat_lon(ds_t500)
+        dt = get_var(ds_t700, ["t"]) - get_var(ds_t500, ["t"])
+        dz_km = (get_var(ds_z500, ["gh", "z"]) - get_var(ds_z700, ["gh", "z"])) / 1000.0
+        lr75 = np.where(dz_km > 0.5, dt / dz_km, np.nan)
+        plot_all_domains(
+            model, run_str, fxx, "lr75", lon, lat, lr75,
+            "700-500 mb Lapse Rate (°C/km)", "°C/km", "magma_r",
+            np.arange(4.5, 9.5, 0.5),
+        )
+    except Exception as e:
+        print(f"Skipped {model} lr75 F{fxx:03d}: {e}")
+
+    # Bulk Shear: Surface/10m-500 mb (with wind barbs)
+    try:
+        ds_u10 = safe_herbie_xarray(H, ":UGRD:10 m above ground")
+        ds_v10 = safe_herbie_xarray(H, ":VGRD:10 m above ground")
+        ds_u500 = safe_herbie_xarray(H, ":UGRD:500 mb")
+        ds_v500 = safe_herbie_xarray(H, ":VGRD:500 mb")
+        lon, lat = get_lat_lon(ds_u500)
+        du_kt = (get_var(ds_u500, ["u"]) - get_var(ds_u10, ["u10", "u"])) * 1.94384
+        dv_kt = (get_var(ds_v500, ["v"]) - get_var(ds_v10, ["v10", "v"])) * 1.94384
+        shear_kt = np.hypot(du_kt, dv_kt)
+        plot_all_domains(
+            model, run_str, fxx, "shear06", lon, lat, shear_kt,
+            "Bulk Shear: Surface-500 mb (kt)", "kt", "PuRd", np.arange(10, 95, 5),
+            wind_uv=(du_kt, dv_kt),
+        )
+    except Exception as e:
+        print(f"Skipped {model} shear06 F{fxx:03d}: {e}")
+
+    # SRH 0-3 km AGL
+    try:
+        ds_s = safe_herbie_xarray(H, ":HLCY:3000-0 m")
+        lon, lat = get_lat_lon(ds_s)
+        srh = get_var(ds_s, ["hlcy"])
+        plot_all_domains(
+            model, run_str, fxx, "srh3", lon, lat, srh,
+            "0-3 km SRH (m²/s²)", "m²/s²", "PuRd", np.arange(0, 550, 50),
+        )
+    except Exception as e:
+        print(f"Skipped {model} srh3 F{fxx:03d}: {e}")
+
+    # 850 mb Temperature (°C) with 0°C line
+    try:
+        ds_t850 = safe_herbie_xarray(H, ":TMP:850 mb")
+        lon, lat = get_lat_lon(ds_t850)
+        t850_c = get_var(ds_t850, ["t"]) - 273.15
+        plot_all_domains(
+            model, run_str, fxx, "t850", lon, lat, t850_c,
+            "850 mb Temperature (°C)", "°C", "RdYlBu_r", np.arange(-24, 28, 2),
+            contour_dashed=(t850_c, [0], ["#000000"]),
+        )
+    except Exception as e:
+        print(f"Skipped {model} t850 F{fxx:03d}: {e}")
+
+
+def plot_snow_suite(model, H, run_str, fxx):
+    if fxx == 0:
+        return
+    try:
+        ds_st = safe_herbie_xarray(H, ":WEASD:surface")
+        lon, lat = get_lat_lon(ds_st)
+        weasd_in = get_var(ds_st, ["sdwe", "weasd"]) / 25.4
+        snow_10 = np.where(weasd_in * 10.0 < 0.25, np.nan, weasd_in * 10.0)
+        plot_all_domains(
+            model, run_str, fxx, "snow_tot", lon, lat, snow_10,
+            "Total Snowfall 10:1 (in)", "in", "PuBu",
+            [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
+        )
+
+        try:
+            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
+            t_c = get_var(ds_t, ["t2m", "t"]) - 273.15
+            kuch_in = weasd_in * calc_kuchera_ratio(t_c)
+            kuch_in = np.where(kuch_in < 0.25, np.nan, kuch_in)
+            plot_all_domains(
+                model, run_str, fxx, "snow_kuchera", lon, lat, kuch_in,
+                "Total Snowfall Kuchera Est. (in)", "in", "PuBu",
+                [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
+            )
+        except Exception as e:
+            print(f"Skipped {model} snow_kuchera F{fxx:03d}: {e}")
+    except Exception as e:
+        print(f"Skipped {model} snow_tot F{fxx:03d}: {e}")
+
+
+# ---------------------------------------------------------------------------
 # Model Runners
 # ---------------------------------------------------------------------------
 def run_hrrr(run_dt, run_str):
-    cfg = MODELS_CONFIG["hrrr"]
-    for fxx in cfg["fxx_main"]:
+    for fxx in MODELS_CONFIG["hrrr"]["fxx_main"]:
         H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
-
-        try:
-            ds = safe_herbie_xarray(H, ":REFC:entire atmosphere")
-            lon, lat = get_lat_lon(ds)
-            refc = get_var(ds, ["refc"])
-            refc = np.where(refc < 5, np.nan, refc)
-            plot_all_domains(
-                "hrrr", run_str, fxx, "refc", lon, lat, refc,
-                "Composite Reflectivity", "dBZ", "turbo", np.arange(5, 75, 5),
-            )
-        except Exception as e:
-            print(f"Skipped hrrr refc F{fxx:03d}: {e}")
-
-        try:
-            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
-            ds_u = safe_herbie_xarray(H, ":UGRD:10 m above ground")
-            ds_v = safe_herbie_xarray(H, ":VGRD:10 m above ground")
-            lon, lat = get_lat_lon(ds_t)
-            t2m_c = get_var(ds_t, ["t2m", "t"]) - 273.15
-            t2m_f = t2m_c * 9 / 5 + 32
-            u_ms = get_var(ds_u, ["u10", "u"])
-            v_ms = get_var(ds_v, ["v10", "v"])
-            plot_all_domains(
-                "hrrr", run_str, fxx, "t2m_wind", lon, lat, t2m_f,
-                "2m Temp (°F) & 10m Wind (kt)", "°F", "coolwarm", np.arange(-10, 105, 5),
-                wind_uv=(u_ms * 1.94384, v_ms * 1.94384),
-            )
-
-            ds_d = safe_herbie_xarray(H, ":DPT:2 m above ground")
-            d2m_c = get_var(ds_d, ["d2m", "dpt"]) - 273.15
-            plot_all_domains(
-                "hrrr", run_str, fxx, "d2m", lon, lat, d2m_c * 9 / 5 + 32,
-                "2m Dew Point (°F)", "°F", "BrBG", np.arange(0, 82, 4),
-            )
-
-            wind_mph = np.hypot(u_ms, v_ms) * 2.23694
-            rh = calc_rh_from_t_td_c(t2m_c, d2m_c)
-            feels_f = calc_feels_like_f(t2m_f, rh, wind_mph)
-            plot_all_domains(
-                "hrrr", run_str, fxx, "feels", lon, lat, feels_f,
-                "Wind Chill / Heat Index (°F)", "°F", "coolwarm", np.arange(-25, 115, 5),
-            )
-        except Exception as e:
-            print(f"Skipped hrrr t2m_wind/d2m/feels F{fxx:03d}: {e}")
-
-        try:
-            ds_p = safe_herbie_xarray(H, ":(PRATE|MSLMA):")
-            lon, lat = get_lat_lon(ds_p)
-            prate = get_var(ds_p, ["prate"]) * 3600 / 25.4
-            mslp = get_var(ds_p, ["mslma", "prmsl"]) / 100.0
-            prate = np.where(prate < 0.01, np.nan, prate)
-            plot_all_domains(
-                "hrrr", run_str, fxx, "prate_mslp", lon, lat, prate,
-                "Precip Rate (in/hr) & MSLP (hPa)", "in/hr", "YlGnBu",
-                [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0],
-                contour_data=(mslp, np.arange(960, 1048, 4), "#222222"),
-            )
-        except Exception as e:
-            print(f"Skipped hrrr prate_mslp F{fxx:03d}: {e}")
-
-        try:
-            ds_c = safe_herbie_xarray(H, ":CAPE:surface")
-            lon, lat = get_lat_lon(ds_c)
-            cape = get_var(ds_c, ["cape"])
-            cape = np.where(cape < 50, np.nan, cape)
-            plot_all_domains(
-                "hrrr", run_str, fxx, "cape", lon, lat, cape,
-                "SBCAPE (J/kg)", "J/kg", "YlOrRd",
-                [100, 250, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000],
-            )
-        except Exception as e:
-            print(f"Skipped hrrr cape F{fxx:03d}: {e}")
-
-        try:
-            ds_s = safe_herbie_xarray(H, ":HLCY:3000-0 m")
-            lon, lat = get_lat_lon(ds_s)
-            srh = get_var(ds_s, ["hlcy"])
-            plot_all_domains(
-                "hrrr", run_str, fxx, "srh3", lon, lat, srh,
-                "0-3 km SRH (m²/s²)", "m²/s²", "PuRd", np.arange(0, 550, 50),
-            )
-        except Exception as e:
-            print(f"Skipped hrrr srh3 F{fxx:03d}: {e}")
-
-    for fxx in cfg["fxx_extra"]:
+        plot_temp_dew_feels("hrrr", H, run_str, fxx)
+        plot_ptype_rate_mslp_thickness("hrrr", H, run_str, fxx, mslp_search=":MSLMA:")
+        plot_severe_suite("hrrr", H, run_str, fxx)
+    for fxx in MODELS_CONFIG["hrrr"]["fxx_extra"]:
         H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
-        try:
-            ds_sd = safe_herbie_xarray(H, ":SNOD:surface")
-            lon, lat = get_lat_lon(ds_sd)
-            snod_in = get_var(ds_sd, ["sde", "snod"]) * 39.3701
-            snod_in = np.where(snod_in < 0.25, np.nan, snod_in)
-            plot_all_domains(
-                "hrrr", run_str, fxx, "snod", lon, lat, snod_in,
-                "Snow Depth (in)", "in", "Blues",
-                [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
-            )
-        except Exception as e:
-            print(f"Skipped hrrr snod F{fxx:03d}: {e}")
-
-        if fxx > 0:
-            try:
-                ds_st = safe_herbie_xarray(H, ":WEASD:surface")
-                lon, lat = get_lat_lon(ds_st)
-                snow_in = get_var(ds_st, ["sdwe", "weasd"]) / 25.4 * 10.0
-                snow_in = np.where(snow_in < 0.25, np.nan, snow_in)
-                plot_all_domains(
-                    "hrrr", run_str, fxx, "snow_tot", lon, lat, snow_in,
-                    "Total Snowfall 10:1 (in)", "in", "PuBu",
-                    [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
-                )
-            except Exception as e:
-                print(f"Skipped hrrr snow_tot F{fxx:03d}: {e}")
-
-
-def run_rrfs(run_dt, run_str):
-    cfg = MODELS_CONFIG["rrfs"]
-    for fxx in cfg["fxx_main"]:
-        H = Herbie(run_dt, model="rrfs", product="prslev", fxx=fxx)
-        try:
-            ds = safe_herbie_xarray(H, ":REFC:")
-            lon, lat = get_lat_lon(ds)
-            refc = get_var(ds, ["refc"])
-            refc = np.where(refc < 5, np.nan, refc)
-            plot_all_domains(
-                "rrfs", run_str, fxx, "refc", lon, lat, refc,
-                "Composite Reflectivity", "dBZ", "turbo", np.arange(5, 75, 5),
-            )
-        except Exception as e:
-            print(f"Skipped rrfs refc F{fxx:03d}: {e}")
-
-        try:
-            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
-            lon, lat = get_lat_lon(ds_t)
-            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
-            plot_all_domains(
-                "rrfs", run_str, fxx, "t2m", lon, lat, t2m_f,
-                "2m Temperature (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
-            )
-        except Exception as e:
-            print(f"Skipped rrfs t2m F{fxx:03d}: {e}")
-
-
-def run_refs(run_dt, run_str):
-    cfg = MODELS_CONFIG["refs"]
-    for fxx in cfg["fxx_main"]:
-        H = Herbie(run_dt, model="refs", product="mean", fxx=fxx)
-        try:
-            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
-            lon, lat = get_lat_lon(ds_t)
-            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
-            plot_all_domains(
-                "refs", run_str, fxx, "t2m", lon, lat, t2m_f,
-                "REFS Mean 2m Temp (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
-            )
-        except Exception as e:
-            print(f"Skipped refs t2m F{fxx:03d}: {e}")
+        plot_snow_suite("hrrr", H, run_str, fxx)
 
 
 def run_gfs(run_dt, run_str):
-    cfg = MODELS_CONFIG["gfs"]
-    for fxx in cfg["fxx_main"]:
+    for fxx in MODELS_CONFIG["gfs"]["fxx_main"]:
         H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
-
-        try:
-            ds_p = safe_herbie_xarray(H, ":(PRATE|PRMSL):")
-            lon, lat = get_lat_lon(ds_p)
-            prate = get_var(ds_p, ["prate"]) * 3600 / 25.4
-            mslp = get_var(ds_p, ["prmsl", "mslma"]) / 100.0
-            prate = np.where(prate < 0.01, np.nan, prate)
-            plot_all_domains(
-                "gfs", run_str, fxx, "prate_mslp", lon, lat, prate,
-                "Precip Rate (in/hr) & MSLP (hPa)", "in/hr", "YlGnBu",
-                [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0, 3.0],
-                contour_data=(mslp, np.arange(960, 1048, 4), "#222222"),
-            )
-        except Exception as e:
-            print(f"Skipped gfs prate_mslp F{fxx:03d}: {e}")
-
-        try:
-            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
-            ds_u = safe_herbie_xarray(H, ":UGRD:10 m above ground")
-            ds_v = safe_herbie_xarray(H, ":VGRD:10 m above ground")
-            lon, lat = get_lat_lon(ds_t)
-            t2m_c = get_var(ds_t, ["t2m", "t"]) - 273.15
-            t2m_f = t2m_c * 9 / 5 + 32
-            u10_ms = get_var(ds_u, ["u10", "u"])
-            v10_ms = get_var(ds_v, ["v10", "v"])
-            plot_all_domains(
-                "gfs", run_str, fxx, "t2m_wind", lon, lat, t2m_f,
-                "2m Temp (°F) & 10m Wind (kt)", "°F", "coolwarm", np.arange(-10, 105, 5),
-                wind_uv=(u10_ms * 1.94384, v10_ms * 1.94384),
-            )
-
-            ds_d = safe_herbie_xarray(H, ":DPT:2 m above ground")
-            d2m_c = get_var(ds_d, ["d2m", "dpt"]) - 273.15
-            wind_mph = np.hypot(u10_ms, v10_ms) * 2.23694
-            rh = calc_rh_from_t_td_c(t2m_c, d2m_c)
-            feels_f = calc_feels_like_f(t2m_f, rh, wind_mph)
-            plot_all_domains(
-                "gfs", run_str, fxx, "feels", lon, lat, feels_f,
-                "Wind Chill / Heat Index (°F)", "°F", "coolwarm", np.arange(-25, 115, 5),
-            )
-        except Exception as e:
-            print(f"Skipped gfs t2m_wind/feels F{fxx:03d}: {e}")
-
+        plot_temp_dew_feels("gfs", H, run_str, fxx)
+        plot_ptype_rate_mslp_thickness("gfs", H, run_str, fxx, mslp_search=":PRMSL:")
         if fxx <= 72:
-            try:
-                ds_r = safe_herbie_xarray(H, ":REFC:entire atmosphere")
-                lon, lat = get_lat_lon(ds_r)
-                refc = get_var(ds_r, ["refc"])
-                refc = np.where(refc < 5, np.nan, refc)
-                plot_all_domains(
-                    "gfs", run_str, fxx, "refc", lon, lat, refc,
-                    "Composite Reflectivity", "dBZ", "turbo", np.arange(5, 75, 5),
-                )
-            except Exception as e:
-                print(f"Skipped gfs refc F{fxx:03d}: {e}")
-
-            try:
-                ds_c = safe_herbie_xarray(H, ":CAPE:surface")
-                lon, lat = get_lat_lon(ds_c)
-                cape = get_var(ds_c, ["cape"])
-                cape = np.where(cape < 50, np.nan, cape)
-                plot_all_domains(
-                    "gfs", run_str, fxx, "cape", lon, lat, cape,
-                    "SBCAPE (J/kg)", "J/kg", "YlOrRd",
-                    [100, 250, 500, 1000, 1500, 2000, 2500, 3000, 4000, 5000],
-                )
-            except Exception as e:
-                print(f"Skipped gfs cape F{fxx:03d}: {e}")
-
-            try:
-                ds_u10 = safe_herbie_xarray(H, ":UGRD:10 m above ground")
-                ds_v10 = safe_herbie_xarray(H, ":VGRD:10 m above ground")
-                ds_u500 = safe_herbie_xarray(H, ":UGRD:500 mb")
-                ds_v500 = safe_herbie_xarray(H, ":VGRD:500 mb")
-                lon, lat = get_lat_lon(ds_u500)
-                du = get_var(ds_u500, ["u"]) - get_var(ds_u10, ["u10", "u"])
-                dv = get_var(ds_v500, ["v"]) - get_var(ds_v10, ["v10", "v"])
-                shear_kt = np.hypot(du, dv) * 1.94384
-                plot_all_domains(
-                    "gfs", run_str, fxx, "shear06", lon, lat, shear_kt,
-                    "0-6 km Bulk Shear (kt)", "kt", "PuRd", np.arange(10, 95, 5),
-                )
-            except Exception as e:
-                print(f"Skipped gfs shear06 F{fxx:03d}: {e}")
-
-            try:
-                ds_t700 = safe_herbie_xarray(H, ":TMP:700 mb")
-                ds_t500 = safe_herbie_xarray(H, ":TMP:500 mb")
-                ds_z700 = safe_herbie_xarray(H, ":HGT:700 mb")
-                ds_z500 = safe_herbie_xarray(H, ":HGT:500 mb")
-                lon, lat = get_lat_lon(ds_t500)
-                dt = get_var(ds_t700, ["t"]) - get_var(ds_t500, ["t"])
-                dz_km = (get_var(ds_z500, ["gh", "z"]) - get_var(ds_z700, ["gh", "z"])) / 1000.0
-                lr75 = np.where(dz_km > 0.5, dt / dz_km, np.nan)
-                plot_all_domains(
-                    "gfs", run_str, fxx, "lr75", lon, lat, lr75,
-                    "700-500 mb Lapse Rate (°C/km)", "°C/km", "magma_r", np.arange(4.5, 9.5, 0.5),
-                )
-            except Exception as e:
-                print(f"Skipped gfs lr75 F{fxx:03d}: {e}")
-
-    for fxx in cfg["fxx_extra"]:
+            plot_severe_suite("gfs", H, run_str, fxx)
+    for fxx in MODELS_CONFIG["gfs"]["fxx_extra"]:
         H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
-        try:
-            ds_sd = safe_herbie_xarray(H, ":SNOD:surface")
-            lon, lat = get_lat_lon(ds_sd)
-            snod_in = get_var(ds_sd, ["sde", "snod"]) * 39.3701
-            snod_in = np.where(snod_in < 0.25, np.nan, snod_in)
-            plot_all_domains(
-                "gfs", run_str, fxx, "snod", lon, lat, snod_in,
-                "Snow Depth (in)", "in", "Blues",
-                [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
-            )
-        except Exception as e:
-            print(f"Skipped gfs snod F{fxx:03d}: {e}")
+        plot_snow_suite("gfs", H, run_str, fxx)
+
+
+def run_rrfs(run_dt, run_str):
+    for fxx in MODELS_CONFIG["rrfs"]["fxx_main"]:
+        H = Herbie(run_dt, model="rrfs", product="prslev", fxx=fxx)
+        plot_temp_dew_feels("rrfs", H, run_str, fxx)
+        plot_ptype_rate_mslp_thickness("rrfs", H, run_str, fxx)
+        plot_severe_suite("rrfs", H, run_str, fxx)
+
+
+def run_refs(run_dt, run_str):
+    for fxx in MODELS_CONFIG["refs"]["fxx_main"]:
+        H = Herbie(run_dt, model="refs", product="mean", fxx=fxx)
+        plot_temp_dew_feels("refs", H, run_str, fxx)
 
 
 def run_gefs(run_dt, run_str):
-    cfg = MODELS_CONFIG["gefs"]
-    for fxx in cfg["fxx_main"]:
+    for fxx in MODELS_CONFIG["gefs"]["fxx_main"]:
         H = Herbie(run_dt, model="gefs", product="atmos.5", member="avg", fxx=fxx)
+        plot_temp_dew_feels("gefs", H, run_str, fxx)
         try:
             ds_h = safe_herbie_xarray(H, ":HGT:500 mb")
             lon, lat = get_lat_lon(ds_h)
@@ -564,21 +711,9 @@ def run_gefs(run_dt, run_str):
         except Exception as e:
             print(f"Skipped gefs h500 F{fxx:03d}: {e}")
 
-        try:
-            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
-            lon, lat = get_lat_lon(ds_t)
-            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
-            plot_all_domains(
-                "gefs", run_str, fxx, "t2m", lon, lat, t2m_f,
-                "2m Temp Mean (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
-            )
-        except Exception as e:
-            print(f"Skipped gefs t2m F{fxx:03d}: {e}")
-
 
 def run_ifs(run_dt, run_str):
-    cfg = MODELS_CONFIG["ifs"]
-    for fxx in cfg["fxx_main"]:
+    for fxx in MODELS_CONFIG["ifs"]["fxx_main"]:
         try:
             H = Herbie(run_dt, model="ifs", product="oper", fxx=fxx)
             if H.idx is None:
@@ -589,26 +724,17 @@ def run_ifs(run_dt, run_str):
             t2m_f = (get_var(ds_t, ["t2m", "2t"]) - 273.15) * 9 / 5 + 32
             plot_all_domains(
                 "ifs", run_str, fxx, "t2m", lon, lat, t2m_f,
-                "IFS 2m Temp (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
+                "IFS 2m Temp (°F)", "°F", "RdYlBu_r", np.arange(-20, 110, 5),
+                show_numbers=True,
             )
         except Exception as e:
             print(f"Skipped ifs t2m F{fxx:03d}: {e}")
 
 
 def run_nbm(run_dt, run_str):
-    cfg = MODELS_CONFIG["nbm"]
-    for fxx in cfg["fxx_main"]:
+    for fxx in MODELS_CONFIG["nbm"]["fxx_main"]:
         H = Herbie(run_dt, model="nbm", product="co", fxx=fxx)
-        try:
-            ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
-            lon, lat = get_lat_lon(ds_t)
-            t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
-            plot_all_domains(
-                "nbm", run_str, fxx, "t2m", lon, lat, t2m_f,
-                "NBM 2m Temp (°F)", "°F", "coolwarm", np.arange(-10, 105, 5),
-            )
-        except Exception as e:
-            print(f"Skipped nbm t2m F{fxx:03d}: {e}")
+        plot_temp_dew_feels("nbm", H, run_str, fxx)
 
 
 # ---------------------------------------------------------------------------
