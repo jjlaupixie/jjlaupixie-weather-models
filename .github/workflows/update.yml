@@ -66,14 +66,51 @@ jobs:
             fi
           done
 
-      - name: Commit updated images
+      - name: Rebuild docs/manifest.json
+        run: |
+          python3 - <<'EOF'
+          import json, os, re
+
+          base = "docs/images"
+          manifest = {"models": {}}
+          pat = re.compile(r"^(.+)_(conus|midwest|ohio|chicago|milwaukee|oklahoma|tennessee)_f(\d{3})\.png$")
+
+          if os.path.isdir(base):
+              for model in sorted(os.listdir(base)):
+                  mpath = os.path.join(base, model)
+                  if not os.path.isdir(mpath):
+                      continue
+                  for run in sorted(os.listdir(mpath)):
+                      rpath = os.path.join(mpath, run)
+                      if not os.path.isdir(rpath):
+                          continue
+                      for fname in sorted(os.listdir(rpath)):
+                          m = pat.match(fname)
+                          if not m:
+                              continue
+                          param, _dom, fxx_str = m.groups()
+                          fxx = int(fxx_str)
+                          manifest["models"].setdefault(model, {}).setdefault(run, {}).setdefault(param, set()).add(fxx)
+
+          # Convert sets to sorted lists
+          for model in manifest["models"]:
+              for run in manifest["models"][model]:
+                  for param in manifest["models"][model][run]:
+                      manifest["models"][model][run][param] = sorted(manifest["models"][model][run][param])
+
+          with open("docs/manifest.json", "w") as f:
+              json.dump(manifest, f, indent=2)
+          print("Wrote docs/manifest.json with models:", list(manifest["models"].keys()))
+          EOF
+
+      - name: Commit updated images and manifest
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/images/
+          git add docs/images/ docs/manifest.json
           if git diff --staged --quiet; then
             echo "No new maps to commit."
           else
-            git commit -m "Auto-update weather model maps (parallel matrix)"
+            git commit -m "Auto-update weather model maps & manifest"
             git push
           fi
