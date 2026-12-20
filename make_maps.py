@@ -9,6 +9,7 @@ import cartopy.feature as cfeature
 import matplotlib
 
 matplotlib.use("Agg")
+import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 import xarray as xr
@@ -345,29 +346,61 @@ def plot_all_domains(
 # ---------------------------------------------------------------------------
 # Categorical Precipitation Type Overlay (Rain / Snow / Frzr / Sleet)
 # ---------------------------------------------------------------------------
+PTYPE_LEVELS = [0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0]
+PTYPE_SPECS = [
+    ("Rain", ["#9be79b", "#45c445", "#199419", "#0f6e0f", "#d6d600", "#e65c00"]),
+    ("Snow", ["#a6d4fa", "#5ca8f2", "#2274d4", "#0d47a1", "#4b0082", "#8b008b"]),
+    ("Frzr", ["#f7b6d2", "#e870a8", "#d12a79", "#9e0b53", "#670033", "#3d001e"]),
+    ("Sleet", ["#ffd1a6", "#ff9e4a", "#f06d06", "#c2410c", "#7c2d12", "#431407"]),
+]
+
+
 def _plot_categorical_ptype(ax, lon, lat, prate, rain_mask, snow_mask, frzr_mask, sleet_mask):
-    levels = [0.01, 0.05, 0.1, 0.25, 0.5, 0.75, 1.0, 1.5, 2.0]
-    layers = [
-        (rain_mask, "Greens"),
-        (snow_mask, "Blues"),
-        (frzr_mask, "RdPu"),
-        (sleet_mask, "Oranges"),
-    ]
-    for mask, cmap in layers:
+    masks = [rain_mask, snow_mask, frzr_mask, sleet_mask]
+    for mask, (_label, colors) in zip(masks, PTYPE_SPECS):
         if mask is None:
             continue
         vals = np.where(mask & (prate >= 0.01), prate, np.nan)
         if np.any(np.isfinite(vals)):
+            cmap = mcolors.ListedColormap(colors)
+            norm = mcolors.BoundaryNorm(PTYPE_LEVELS, cmap.N)
             ax.contourf(
                 lon,
                 lat,
                 vals,
-                levels=levels,
+                levels=PTYPE_LEVELS,
                 cmap=cmap,
+                norm=norm,
                 extend="max",
                 transform=ccrs.PlateCarree(),
                 zorder=1,
             )
+
+
+def _add_ptype_legend_bar(fig):
+    """Add a Pivotal-style 4-strip horizontal legend (Rain / Snow / Frzr / Sleet) along the bottom."""
+    strip_w = 0.17
+    gap = 0.045
+    total_w = 4 * strip_w + 3 * gap
+    x0 = (1.0 - total_w) / 2.0
+    y0 = 0.035
+    h = 0.022
+    tick_labels = ["0.01", "0.05", "0.1", "0.25", "0.5", "1.0", "2+"]
+
+    for i, (label, colors) in enumerate(PTYPE_SPECS):
+        left = x0 + i * (strip_w + gap)
+        cax = fig.add_axes([left, y0, strip_w, h])
+        cmap = mcolors.ListedColormap(colors)
+        norm = mcolors.BoundaryNorm(np.arange(len(colors) + 1), cmap.N)
+        cb = plt.colorbar(
+            plt.cm.ScalarMappable(norm=norm, cmap=cmap),
+            cax=cax,
+            orientation="horizontal",
+        )
+        cb.set_ticks(np.arange(len(tick_labels)))
+        cb.set_ticklabels(tick_labels)
+        cax.tick_params(labelsize=6.0, pad=1, length=2)
+        cax.set_title(f"{label} (in/hr)", fontsize=7.5, fontweight="bold", pad=2)
 
 
 def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|MSLMA):"):
@@ -429,6 +462,7 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
         for domain_name, extent in DOMAINS.items():
             out_path = os.path.join(out_dir, f"ptype_rate_{domain_name}_f{fxx:03d}.png")
             fig, ax = make_base_ax(extent)
+            fig.subplots_adjust(bottom=0.11, top=0.92, left=0.04, right=0.96)
             try:
                 _plot_categorical_ptype(ax, lon, lat, prate, rain_m, snow_m, frzr_m, sleet_m)
 
@@ -452,6 +486,7 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
                     f"{model.upper()} | {run_str} | F{fxx:03d} | Precip Type, Rate (in/hr), MSLP & 1000-500 Thickness",
                     fontsize=10.5, fontweight="bold", pad=8,
                 )
+                _add_ptype_legend_bar(fig)
                 fig.savefig(out_path, bbox_inches="tight", pad_inches=0.1)
             finally:
                 plt.close(fig)
