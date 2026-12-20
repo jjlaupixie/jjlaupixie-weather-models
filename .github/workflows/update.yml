@@ -2,8 +2,8 @@ name: Update Weather Models
 
 on:
   schedule:
-    - cron: "15 */6 * * *"  # Every 6 hours at :15 past
-  workflow_dispatch:        # Lets you trigger a manual run anytime
+    - cron: "15 1,7,13,19 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -11,6 +11,11 @@ permissions:
 jobs:
   build-maps:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [hrrr, gfs, rrfs_refs, gefs_ifs_nbm]
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,23 +23,57 @@ jobs:
       - name: Set up Conda environment
         uses: conda-incubator/setup-miniconda@v3
         with:
-          auto-update-conda: false
+          auto-update-conda: true
           python-version: "3.11"
           channels: conda-forge
-          channel-priority: true
 
       - name: Install weather packages
         shell: bash -el {0}
-        run: conda install -y --solver=classic herbie-data xarray cfgrib eccodes matplotlib cartopy
+        run: |
+          conda install -y -c conda-forge herbie-data xarray cfgrib eccodes matplotlib cartopy numpy
 
-      - name: Generate model maps
+      - name: Generate model maps (${{ matrix.group }})
         shell: bash -el {0}
-        run: python make_maps.py
+        run: |
+          python make_maps.py --group ${{ matrix.group }}
+
+      - name: Upload generated maps
+        uses: actions/upload-artifact@v4
+        with:
+          name: maps-${{ matrix.group }}
+          path: docs/images/
+          if-no-files-found: ignore
+          retention-days: 1
+
+  commit-maps:
+    needs: build-maps
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all map artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded-maps
+
+      - name: Merge maps into docs/images
+        run: |
+          mkdir -p docs/images
+          for dir in downloaded-maps/maps-*; do
+            if [ -d "$dir" ]; then
+              cp -r "$dir"/* docs/images/ || true
+            fi
+          done
 
       - name: Commit updated images
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/
-          git diff --staged --quiet || git commit -m "Update weather model maps"
-          git push
+          git add docs/images/
+          if git diff --staged --quiet; then
+            echo "No new maps to commit."
+          else
+            git commit -m "Auto-update weather model maps (parallel matrix)"
+            git push
+          fi
