@@ -193,17 +193,17 @@
   </div>
 
   <script>
-  const MODEL_META = {
-      hrrr: { name: "HRRR",  desc: "Today & storm timing (0–18h)" },
-      rrfs: { name: "RRFS",  desc: "Next few days (3 km, 0–84h)" },
-      refs: { name: "REFS",  desc: "3 km regional ensemble (0–60h)" },
-      nbm:  { name: "NBM",   desc: "NWS National Blend consensus" },
-      gfs:  { name: "GFS",   desc: "Week ahead & synoptic trends" },
-      gefs: { name: "GEFS",  desc: "Global ensemble mean (0–16d)" },
-      ifs:  { name: "ECMWF", desc: "Euro open data (0–120h+)" }
+    const MODEL_META = {
+      hrrr: { name: "HRRR",      desc: "Today & storm timing (0–18h)" },
+      rrfs: { name: "RRFS",      desc: "Next few days (3 km, 0–84h)" },
+      refs: { name: "REFS",      desc: "3 km regional ensemble (0–60h)" },
+      nbm:  { name: "NWS Blend", desc: "NBM consensus guidance" },
+      gfs:  { name: "GFS",       desc: "Week ahead & synoptic trends" },
+      gefs: { name: "GEFS",      desc: "Global ensemble mean (0–16d)" },
+      ifs:  { name: "ECMWF",     desc: "Euro open data (0–120h+)" }
     };
 
-const PARAM_GROUPS = {
+    const PARAM_GROUPS = {
       "Surface & Precipitation": {
         t2m_wind:   "2m Temp (°F) & Wind Barbs",
         t2m:        "2m Temperature (°F)",
@@ -222,17 +222,17 @@ const PARAM_GROUPS = {
         lr75:       "700-500 mb Lapse Rate (°C/km)"
       },
       "Upper Air": {
+        t850:       "850 mb Temp (°C)",
         h500:       "500 mb Height (dam)"
       }
     };
 
     let manifest = null;
-    let state = { model: "hrrr", region: "ohio", run: "", param: "t2m", hrIdx: 0, tzOffset: -6, tzName: "CST" };
+    let state = { model: "hrrr", region: "ohio", run: "", param: "t2m_wind", hrIdx: 0, tzOffset: -6, tzName: "CST" };
 
     const el = id => document.getElementById(id);
 
     function parseRunDate(runId) {
-      // format: YYYY-MM-DD_HHz
       const m = runId.match(/^(\d{4})-(\d{2})-(\d{2})_(\d{2})z$/i);
       if (!m) return null;
       return new Date(Date.UTC(+m[1], +m[2]-1, +m[3], +m[4], 0, 0));
@@ -280,24 +280,26 @@ const PARAM_GROUPS = {
       const rData = manifest?.models?.[state.model]?.[state.run] || {};
       const q = filter.trim().toLowerCase();
 
-      PARAM_GROUPS.forEach(g => {
-        const items = g.items.filter(it => rData[it.id] && it.label.toLowerCase().includes(q));
+      Object.entries(PARAM_GROUPS).forEach(([title, paramsObj]) => {
+        const items = Object.entries(paramsObj)
+          .filter(([id, label]) => rData[id] && label.toLowerCase().includes(q));
         if (!items.length) return;
+
         const grp = document.createElement("div");
         grp.className = "acc-group";
         const head = document.createElement("div");
         head.className = "acc-head";
-        head.innerHTML = `<span>${g.title}</span><span>▾</span>`;
+        head.innerHTML = `<span>${title}</span><span>▾</span>`;
         const body = document.createElement("div");
         body.className = "acc-body";
         head.onclick = () => body.classList.toggle("closed");
 
-        items.forEach(it => {
+        items.forEach(([id, label]) => {
           const btn = document.createElement("button");
-          btn.className = "param-item" + (state.param === it.id ? " active" : "");
-          btn.textContent = it.label;
+          btn.className = "param-item" + (state.param === id ? " active" : "");
+          btn.textContent = label;
           btn.onclick = () => {
-            state.param = it.id;
+            state.param = id;
             state.hrIdx = 0;
             buildAccordions(el("paramSearch").value);
             renderViewer();
