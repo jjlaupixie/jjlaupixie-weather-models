@@ -1,3 +1,4 @@
+import argparse
 import os
 import shutil
 import warnings
@@ -68,17 +69,12 @@ MODELS_CONFIG = {
 # Helpers
 # ---------------------------------------------------------------------------
 def get_latest_cycle_utc(hours_back=2):
-    """Return the most recent 00z or 12z UTC cycle."""
     now = datetime.now(timezone.utc) - timedelta(hours=hours_back)
     hour = 12 if now.hour >= 12 else 0
     return datetime(now.year, now.month, now.day, hour, 0)
 
 
 def safe_herbie_xarray(H, search, **kwargs):
-    """
-    Call H.xarray() and always return a single xarray.Dataset.
-    Handles cfgrib returning a list of hypercubes.
-    """
     res = H.xarray(search, remove_grib=False, **kwargs)
     if isinstance(res, list):
         if len(res) == 0:
@@ -88,7 +84,6 @@ def safe_herbie_xarray(H, search, **kwargs):
 
 
 def get_lat_lon(ds):
-    """Extract lat/lon arrays and convert 0..360 longitudes to -180..180."""
     lat_name = "latitude" if "latitude" in ds.coords else "lat"
     lon_name = "longitude" if "longitude" in ds.coords else "lon"
     lat = np.asarray(ds[lat_name].values, dtype=float)
@@ -99,10 +94,6 @@ def get_lat_lon(ds):
 
 
 def normalize_grid(lon, lat, *arrays):
-    """
-    Ensure 1D longitudes (GFS, GEFS, IFS) are strictly ascending after
-    wrapping from 0..360 to -180..180 so contourf() never draws streaks.
-    """
     out = list(arrays)
     if lon.ndim == 1 and np.any(np.diff(lon) < 0):
         idx = np.argsort(lon)
@@ -114,7 +105,6 @@ def normalize_grid(lon, lat, *arrays):
 
 
 def get_var(ds, candidates):
-    """Return the first matching variable as a squeezed 2D numpy array."""
     for name in candidates:
         if name in ds.data_vars:
             arr = np.asarray(ds[name].squeeze().values, dtype=float)
@@ -125,9 +115,7 @@ def get_var(ds, candidates):
 
 
 def calc_feels_like_f(t_f, rh_pct, wind_mph):
-    """Compute NWS Wind Chill / Heat Index (°F) vectorized."""
     feels = t_f.copy()
-    # Wind chill (T <= 50°F and V > 3 mph)
     wc_mask = (t_f <= 50.0) & (wind_mph > 3.0)
     if np.any(wc_mask):
         v_pow = np.power(np.maximum(wind_mph[wc_mask], 3.0), 0.16)
@@ -137,7 +125,6 @@ def calc_feels_like_f(t_f, rh_pct, wind_mph):
             - 35.75 * v_pow
             + 0.4275 * t_f[wc_mask] * v_pow
         )
-    # Heat index (T >= 80°F)
     hi_mask = t_f >= 80.0
     if np.any(hi_mask) and rh_pct is not None:
         t = t_f[hi_mask]
@@ -157,7 +144,6 @@ def calc_feels_like_f(t_f, rh_pct, wind_mph):
 
 
 def calc_rh_from_t_td_c(t_c, td_c):
-    """Estimate relative humidity (%) from T and Td in Celsius."""
     es = np.exp((17.625 * t_c) / (243.04 + t_c))
     e = np.exp((17.625 * td_c) / (243.04 + td_c))
     return np.clip(100.0 * (e / es), 0.0, 100.0)
@@ -285,7 +271,6 @@ def run_hrrr(run_dt, run_str):
     for fxx in cfg["fxx_main"]:
         H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
 
-        # 1. REFC
         try:
             ds = safe_herbie_xarray(H, ":REFC:entire atmosphere")
             lon, lat = get_lat_lon(ds)
@@ -298,7 +283,6 @@ def run_hrrr(run_dt, run_str):
         except Exception as e:
             print(f"Skipped hrrr refc F{fxx:03d}: {e}")
 
-        # 2. T2M & Wind + Feels Like
         try:
             ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
             ds_u = safe_herbie_xarray(H, ":UGRD:10 m above ground")
@@ -308,22 +292,19 @@ def run_hrrr(run_dt, run_str):
             t2m_f = t2m_c * 9 / 5 + 32
             u_ms = get_var(ds_u, ["u10", "u"])
             v_ms = get_var(ds_v, ["v10", "v"])
-            u_kt = u_ms * 1.94384
-            v_kt = v_ms * 1.94384
             plot_all_domains(
                 "hrrr", run_str, fxx, "t2m_wind", lon, lat, t2m_f,
                 "2m Temp (°F) & 10m Wind (kt)", "°F", "coolwarm", np.arange(-10, 105, 5),
-                wind_uv=(u_kt, v_kt),
+                wind_uv=(u_ms * 1.94384, v_ms * 1.94384),
             )
 
-            # D2M & Feels Like
             ds_d = safe_herbie_xarray(H, ":DPT:2 m above ground")
             d2m_c = get_var(ds_d, ["d2m", "dpt"]) - 273.15
-            d2m_f = d2m_c * 9 / 5 + 32
             plot_all_domains(
-                "hrrr", run_str, fxx, "d2m", lon, lat, d2m_f,
+                "hrrr", run_str, fxx, "d2m", lon, lat, d2m_c * 9 / 5 + 32,
                 "2m Dew Point (°F)", "°F", "BrBG", np.arange(0, 82, 4),
             )
+
             wind_mph = np.hypot(u_ms, v_ms) * 2.23694
             rh = calc_rh_from_t_td_c(t2m_c, d2m_c)
             feels_f = calc_feels_like_f(t2m_f, rh, wind_mph)
@@ -334,7 +315,6 @@ def run_hrrr(run_dt, run_str):
         except Exception as e:
             print(f"Skipped hrrr t2m_wind/d2m/feels F{fxx:03d}: {e}")
 
-        # 3. PRATE & MSLP
         try:
             ds_p = safe_herbie_xarray(H, ":(PRATE|MSLMA):")
             lon, lat = get_lat_lon(ds_p)
@@ -350,7 +330,6 @@ def run_hrrr(run_dt, run_str):
         except Exception as e:
             print(f"Skipped hrrr prate_mslp F{fxx:03d}: {e}")
 
-        # 4. CAPE
         try:
             ds_c = safe_herbie_xarray(H, ":CAPE:surface")
             lon, lat = get_lat_lon(ds_c)
@@ -364,7 +343,6 @@ def run_hrrr(run_dt, run_str):
         except Exception as e:
             print(f"Skipped hrrr cape F{fxx:03d}: {e}")
 
-        # 5. SRH 0-3 km
         try:
             ds_s = safe_herbie_xarray(H, ":HLCY:3000-0 m")
             lon, lat = get_lat_lon(ds_s)
@@ -376,7 +354,6 @@ def run_hrrr(run_dt, run_str):
         except Exception as e:
             print(f"Skipped hrrr srh3 F{fxx:03d}: {e}")
 
-    # Extra hours: SNOD & Snow Tot
     for fxx in cfg["fxx_extra"]:
         H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
         try:
@@ -456,7 +433,6 @@ def run_gfs(run_dt, run_str):
     for fxx in cfg["fxx_main"]:
         H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
 
-        # 1. PRATE & MSLP
         try:
             ds_p = safe_herbie_xarray(H, ":(PRATE|PRMSL):")
             lon, lat = get_lat_lon(ds_p)
@@ -472,7 +448,6 @@ def run_gfs(run_dt, run_str):
         except Exception as e:
             print(f"Skipped gfs prate_mslp F{fxx:03d}: {e}")
 
-        # 2. T2M & Wind + Feels Like
         try:
             ds_t = safe_herbie_xarray(H, ":TMP:2 m above ground")
             ds_u = safe_herbie_xarray(H, ":UGRD:10 m above ground")
@@ -482,12 +457,10 @@ def run_gfs(run_dt, run_str):
             t2m_f = t2m_c * 9 / 5 + 32
             u10_ms = get_var(ds_u, ["u10", "u"])
             v10_ms = get_var(ds_v, ["v10", "v"])
-            u_kt = u10_ms * 1.94384
-            v_kt = v10_ms * 1.94384
             plot_all_domains(
                 "gfs", run_str, fxx, "t2m_wind", lon, lat, t2m_f,
                 "2m Temp (°F) & 10m Wind (kt)", "°F", "coolwarm", np.arange(-10, 105, 5),
-                wind_uv=(u_kt, v_kt),
+                wind_uv=(u10_ms * 1.94384, v10_ms * 1.94384),
             )
 
             ds_d = safe_herbie_xarray(H, ":DPT:2 m above ground")
@@ -502,7 +475,6 @@ def run_gfs(run_dt, run_str):
         except Exception as e:
             print(f"Skipped gfs t2m_wind/feels F{fxx:03d}: {e}")
 
-        # 3. Severe & Upper-Air Derived (F06-F72)
         if fxx <= 72:
             try:
                 ds_r = safe_herbie_xarray(H, ":REFC:entire atmosphere")
@@ -529,7 +501,6 @@ def run_gfs(run_dt, run_str):
             except Exception as e:
                 print(f"Skipped gfs cape F{fxx:03d}: {e}")
 
-            # 0-6 km Bulk Shear (10m to 500 mb)
             try:
                 ds_u10 = safe_herbie_xarray(H, ":UGRD:10 m above ground")
                 ds_v10 = safe_herbie_xarray(H, ":VGRD:10 m above ground")
@@ -546,7 +517,6 @@ def run_gfs(run_dt, run_str):
             except Exception as e:
                 print(f"Skipped gfs shear06 F{fxx:03d}: {e}")
 
-            # 700-500 mb Lapse Rate (°C/km)
             try:
                 ds_t700 = safe_herbie_xarray(H, ":TMP:700 mb")
                 ds_t500 = safe_herbie_xarray(H, ":TMP:500 mb")
@@ -644,12 +614,12 @@ def run_nbm(run_dt, run_str):
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
-def main():
-    run_dt = get_latest_cycle_utc()
-    run_str = run_dt.strftime("%Y-%m-%d_%Hz")
-    print(f"Building weather model maps for cycle: {run_str}")
-
-    runners = [
+GROUPS = {
+    "hrrr": [("hrrr", run_hrrr)],
+    "gfs": [("gfs", run_gfs)],
+    "rrfs_refs": [("rrfs", run_rrfs), ("refs", run_refs)],
+    "gefs_ifs_nbm": [("gefs", run_gefs), ("ifs", run_ifs), ("nbm", run_nbm)],
+    "all": [
         ("hrrr", run_hrrr),
         ("rrfs", run_rrfs),
         ("refs", run_refs),
@@ -657,9 +627,20 @@ def main():
         ("gefs", run_gefs),
         ("ifs", run_ifs),
         ("nbm", run_nbm),
-    ]
+    ],
+}
 
-    for model_name, fn in runners:
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--group", default="all", choices=list(GROUPS.keys()))
+    args = parser.parse_args()
+
+    run_dt = get_latest_cycle_utc()
+    run_str = run_dt.strftime("%Y-%m-%d_%Hz")
+    print(f"Building weather model maps for cycle: {run_str} (group={args.group})")
+
+    for model_name, fn in GROUPS[args.group]:
         print(f"--- Running {model_name.upper()} ---")
         fn(run_dt, run_str)
         cleanup_old_runs(model_name, run_str)
