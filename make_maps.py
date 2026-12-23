@@ -18,7 +18,7 @@ from herbie import Herbie
 warnings.filterwarnings("ignore")
 
 # ---------------------------------------------------------------------------
-# Configuration
+# Configuration (3-Model Severe Suite — Hourly)
 # ---------------------------------------------------------------------------
 BASE_OUT_DIR = "docs/images"
 
@@ -35,33 +35,19 @@ DOMAINS = {
 MODELS_CONFIG = {
     "hrrr": {
         "product": "sfc",
-        "fxx_main": [0, 3, 6, 9, 12, 15, 18],
-        "fxx_extra": [0, 6, 12, 18],
+        "fxx_main": list(range(0, 49)),  # Hourly F000–F048 (auto-skips past F018 on off-hours)
     },
     "rrfs": {
         "product": "prslev",
-        "fxx_main": [6, 12, 24, 36, 48],
-    },
-    "refs": {
-        "product": "mean",
-        "fxx_main": [6, 12, 24, 36, 48],
+        "fxx_main": list(range(0, 85)),  # Hourly F000–F084
     },
     "gfs": {
         "product": "pgrb2.0p25",
-        "fxx_main": [6, 12, 24, 48, 72, 120],
-        "fxx_extra": [12, 24, 48, 72, 120],
-    },
-    "gefs": {
-        "product": "atmos.5",
-        "fxx_main": [12, 24, 48, 72, 120],
-    },
-    "ifs": {
-        "product": "oper",
-        "fxx_main": [12, 24, 48, 72, 120],
-    },
-    "nbm": {
-        "product": "co",
-        "fxx_main": [6, 12, 24, 48, 72],
+        "fxx_main": (
+            list(range(0, 121))          # Hourly F000–F120
+            + list(range(123, 169, 3))   # 3-hrly F123–F168
+            + list(range(180, 241, 12))  # 12-hrly F180–F240
+        ),
     },
 }
 
@@ -95,7 +81,6 @@ def get_lat_lon(ds):
 
 
 def normalize_grid(lon, lat, *arrays):
-    """Sort 1D longitudes ascending after 0..360 -> -180..180 wrap."""
     out = list(arrays)
     if lon.ndim == 1 and np.any(np.diff(lon) < 0):
         idx = np.argsort(lon)
@@ -152,7 +137,6 @@ def calc_rh_from_t_td_c(t_c, td_c):
 
 
 def calc_kuchera_ratio(t_sfc_c):
-    """Approximate Kuchera snow-to-liquid ratio from temperature (°C)."""
     slr = np.where(t_sfc_c > -2.0, 10.0, 12.0 + 2.0 * (-2.0 - t_sfc_c))
     return np.clip(slr, 5.0, 22.0)
 
@@ -188,7 +172,6 @@ def make_base_ax(extent):
 
 
 def plot_grid_numbers(ax, lon, lat, data, extent, target_cols=12, target_rows=9):
-    """Plot clean integer value labels inside the current domain extent."""
     lon_min, lon_max, lat_min, lat_max = extent
     if lon.ndim == 1:
         lon2d, lat2d = np.meshgrid(lon, lat)
@@ -344,7 +327,7 @@ def plot_all_domains(
 
 
 # ---------------------------------------------------------------------------
-# Categorical Precipitation Type Overlay (Pivotal-Style REFC dBZ + PRATE Fallback)
+# Categorical Precipitation Type Overlay (Pivotal-Style REFC dBZ)
 # ---------------------------------------------------------------------------
 PTYPE_DBZ_LEVELS = [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60]
 PTYPE_SPECS = [
@@ -391,20 +374,12 @@ def _plot_categorical_ptype(ax, lon, lat, field, rain_mask, snow_mask, frzr_mask
             cmap = mcolors.ListedColormap(colors)
             norm = mcolors.BoundaryNorm(levels, cmap.N)
             ax.contourf(
-                lon,
-                lat,
-                vals,
-                levels=levels,
-                cmap=cmap,
-                norm=norm,
-                extend="max",
-                transform=ccrs.PlateCarree(),
-                zorder=1,
+                lon, lat, vals, levels=levels, cmap=cmap, norm=norm,
+                extend="max", transform=ccrs.PlateCarree(), zorder=1,
             )
 
 
 def _add_ptype_legend_bar(fig, unit_label="dBZ"):
-    """Add a Pivotal-style 4-strip horizontal legend (Rain / Snow / Frzr / Sleet)."""
     strip_w = 0.17
     gap = 0.045
     total_w = 4 * strip_w + 3 * gap
@@ -421,8 +396,7 @@ def _add_ptype_legend_bar(fig, unit_label="dBZ"):
         norm = mcolors.BoundaryNorm(np.arange(len(colors) + 1), cmap.N)
         cb = plt.colorbar(
             plt.cm.ScalarMappable(norm=norm, cmap=cmap),
-            cax=cax,
-            orientation="horizontal",
+            cax=cax, orientation="horizontal",
         )
         cb.set_ticks(tick_indices)
         cb.set_ticklabels(tick_labels)
@@ -432,7 +406,6 @@ def _add_ptype_legend_bar(fig, unit_label="dBZ"):
 
 def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|MSLMA):"):
     try:
-        # Prefer REFC (dBZ) for Pivotal-style reflectivity; fall back to PRATE if missing
         mode_label = "Reflectivity (dBZ)"
         try:
             ds_r = safe_herbie_xarray(H, ":REFC:")
@@ -443,7 +416,6 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
             ds_p = safe_herbie_xarray(H, ":PRATE:")
             lon, lat = get_lat_lon(ds_p)
             prate_inhr = get_var(ds_p, ["prate"]) * 3600.0 / 25.4
-            # Map precip rate roughly onto the dBZ scale so the legend stays uniform
             field = np.where(prate_inhr >= 0.005, np.clip(10.0 + 35.0 * np.sqrt(prate_inhr), 5.0, 60.0), 0.0)
             min_val = 5.0
             mode_label = "Precip Rate Proxy"
@@ -481,7 +453,6 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
         except Exception:
             pass
 
-        # Normalize longitude order for data + masks together
         lon_orig = lon.copy()
         lon, lat, field, mslp, thick = normalize_grid(lon, lat, field, mslp, thick)
         if lon_orig.ndim == 1 and np.any(np.diff(lon_orig) < 0):
@@ -534,7 +505,7 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
 
 
 # ---------------------------------------------------------------------------
-# Reusable Parameter Blocks (Used Across Supported Models)
+# Reusable Parameter Blocks
 # ---------------------------------------------------------------------------
 def plot_temp_dew_feels(model, H, run_str, fxx):
     try:
@@ -582,7 +553,6 @@ def plot_temp_dew_feels(model, H, run_str, fxx):
 
 
 def plot_severe_suite(model, H, run_str, fxx):
-    # Composite Reflectivity (broad regex matches HRRR, GFS, and RRFS)
     try:
         ds_r = safe_herbie_xarray(H, ":REFC:")
         lon, lat = get_lat_lon(ds_r)
@@ -595,7 +565,6 @@ def plot_severe_suite(model, H, run_str, fxx):
     except Exception as e:
         print(f"Skipped {model} refc F{fxx:03d}: {e}")
 
-    # SBCAPE
     sbcape = None
     try:
         ds_c = safe_herbie_xarray(H, ":CAPE:surface")
@@ -609,7 +578,6 @@ def plot_severe_suite(model, H, run_str, fxx):
     except Exception as e:
         print(f"Skipped {model} cape F{fxx:03d}: {e}")
 
-    # MUCAPE (180-0 mb above ground)
     try:
         ds_mc = safe_herbie_xarray(H, ":CAPE:180-0 mb above ground")
         lon, lat = get_lat_lon(ds_mc)
@@ -622,7 +590,6 @@ def plot_severe_suite(model, H, run_str, fxx):
     except Exception as e:
         print(f"Skipped {model} mucape F{fxx:03d}: {e}")
 
-    # Lapse Rate 0-3 km AGL (masked where CAPE > 500)
     try:
         ds_t2 = safe_herbie_xarray(H, ":TMP:2 m above ground")
         ds_t700 = safe_herbie_xarray(H, ":TMP:700 mb")
@@ -638,7 +605,6 @@ def plot_severe_suite(model, H, run_str, fxx):
     except Exception as e:
         print(f"Skipped {model} lr03_cape F{fxx:03d}: {e}")
 
-    # Lapse Rate 700-500 mb
     try:
         ds_t700 = safe_herbie_xarray(H, ":TMP:700 mb")
         ds_t500 = safe_herbie_xarray(H, ":TMP:500 mb")
@@ -656,7 +622,6 @@ def plot_severe_suite(model, H, run_str, fxx):
     except Exception as e:
         print(f"Skipped {model} lr75 F{fxx:03d}: {e}")
 
-    # Bulk Shear: Surface/10m-500 mb (with wind barbs)
     try:
         ds_u10 = safe_herbie_xarray(H, ":UGRD:10 m above ground")
         ds_v10 = safe_herbie_xarray(H, ":VGRD:10 m above ground")
@@ -674,7 +639,6 @@ def plot_severe_suite(model, H, run_str, fxx):
     except Exception as e:
         print(f"Skipped {model} shear06 F{fxx:03d}: {e}")
 
-    # SRH 0-3 km AGL
     try:
         ds_s = safe_herbie_xarray(H, ":HLCY:3000-0 m")
         lon, lat = get_lat_lon(ds_s)
@@ -686,7 +650,6 @@ def plot_severe_suite(model, H, run_str, fxx):
     except Exception as e:
         print(f"Skipped {model} srh3 F{fxx:03d}: {e}")
 
-    # 850 mb Temperature (°C) with 0°C line
     try:
         ds_t850 = safe_herbie_xarray(H, ":TMP:850 mb")
         lon, lat = get_lat_lon(ds_t850)
@@ -730,189 +693,55 @@ def plot_snow_suite(model, H, run_str, fxx):
         print(f"Skipped {model} snow_tot F{fxx:03d}: {e}")
 
 
-def plot_t850_h500_only(model, H, run_str, fxx):
-    try:
-        ds_t850 = safe_herbie_xarray(H, ":TMP:850 mb")
-        lon, lat = get_lat_lon(ds_t850)
-        t850_c = get_var(ds_t850, ["t"]) - 273.15
-        plot_all_domains(
-            model, run_str, fxx, "t850", lon, lat, t850_c,
-            "850 mb Temperature (°C)", "°C", "RdYlBu_r", np.arange(-24, 28, 2),
-            contour_dashed=(t850_c, [0], ["#000000"]),
-        )
-    except Exception as e:
-        print(f"Skipped {model} t850 F{fxx:03d}: {e}")
-
-    try:
-        ds_h = safe_herbie_xarray(H, ":HGT:500 mb")
-        lon, lat = get_lat_lon(ds_h)
-        h500 = get_var(ds_h, ["gh", "z"]) / 10.0
-        plot_all_domains(
-            model, run_str, fxx, "h500", lon, lat, h500,
-            "500 mb Height (dam)", "dam", "viridis", np.arange(492, 600, 6),
-        )
-    except Exception as e:
-        print(f"Skipped {model} h500 F{fxx:03d}: {e}")
-
-
-def plot_ifs_suite(run_str, fxx, H):
-    # 2m Temp
-    t2m_c = t2m_f = lon = lat = None
-    try:
-        ds_t = safe_herbie_xarray(H, ":2t:")
-        lon, lat = get_lat_lon(ds_t)
-        t2m_c = get_var(ds_t, ["t2m", "2t"]) - 273.15
-        t2m_f = t2m_c * 9 / 5 + 32
-        plot_all_domains(
-            "ifs", run_str, fxx, "t2m", lon, lat, t2m_f,
-            "IFS 2m Temp (°F)", "°F", "RdYlBu_r", np.arange(-20, 110, 5),
-            show_numbers=True,
-        )
-    except Exception as e:
-        print(f"Skipped ifs t2m F{fxx:03d}: {e}")
-
-    # 2m Dew Point & Feels Like
-    if t2m_c is not None:
-        rh = None
-        try:
-            ds_d = safe_herbie_xarray(H, ":2d:")
-            d2m_c = get_var(ds_d, ["d2m", "2d"]) - 273.15
-            plot_all_domains(
-                "ifs", run_str, fxx, "d2m", lon, lat, d2m_c * 9 / 5 + 32,
-                "IFS 2m Dew Point (°F)", "°F", "BrBG", np.arange(0, 82, 4),
-            )
-            rh = calc_rh_from_t_td_c(t2m_c, d2m_c)
-        except Exception as e:
-            print(f"Skipped ifs d2m F{fxx:03d}: {e}")
-
-        try:
-            ds_u = safe_herbie_xarray(H, ":10u:")
-            ds_v = safe_herbie_xarray(H, ":10v:")
-            u_ms = get_var(ds_u, ["u10", "10u"])
-            v_ms = get_var(ds_v, ["v10", "10v"])
-            wind_mph = np.hypot(u_ms, v_ms) * 2.23694
-            feels_f = calc_feels_like_f(t2m_f, rh, wind_mph)
-            plot_all_domains(
-                "ifs", run_str, fxx, "feels", lon, lat, feels_f,
-                "IFS Wind Chill / Heat Index (°F)", "°F", "RdYlBu_r",
-                np.arange(-30, 115, 5),
-                show_numbers=True,
-            )
-        except Exception as e:
-            print(f"Skipped ifs feels F{fxx:03d}: {e}")
-
-    # 850 mb Temp (°C)
-    try:
-        ds_t850 = safe_herbie_xarray(H, ":t:850:pl:")
-        lon8, lat8 = get_lat_lon(ds_t850)
-        t850_c = get_var(ds_t850, ["t"]) - 273.15
-        plot_all_domains(
-            "ifs", run_str, fxx, "t850", lon8, lat8, t850_c,
-            "IFS 850 mb Temp (°C)", "°C", "RdYlBu_r", np.arange(-24, 28, 2),
-            contour_dashed=(t850_c, [0], ["#000000"]),
-        )
-    except Exception as e:
-        print(f"Skipped ifs t850 F{fxx:03d}: {e}")
-
-    # 500 mb Height (dam)
-    try:
-        ds_h = safe_herbie_xarray(H, ":gh:500:pl:")
-        lon5, lat5 = get_lat_lon(ds_h)
-        h500 = get_var(ds_h, ["gh", "z"]) / 10.0
-        plot_all_domains(
-            "ifs", run_str, fxx, "h500", lon5, lat5, h500,
-            "IFS 500 mb Height (dam)", "dam", "viridis", np.arange(492, 600, 6),
-        )
-    except Exception as e:
-        print(f"Skipped ifs h500 F{fxx:03d}: {e}")
-
-
-def plot_nbm_snow(H, run_str, fxx):
-    if fxx == 0:
-        return
-    try:
-        ds_s = safe_herbie_xarray(H, ":ASNOW:")
-        lon, lat = get_lat_lon(ds_s)
-        snow_in = get_var(ds_s, ["asnow", "unknown"]) * 39.3701  # m -> in
-        snow_in = np.where(snow_in < 0.25, np.nan, snow_in)
-        plot_all_domains(
-            "nbm", run_str, fxx, "snow_tot", lon, lat, snow_in,
-            "NBM Total Snowfall (in)", "in", "PuBu",
-            [0.25, 0.5, 1, 2, 3, 4, 6, 8, 12, 18, 24],
-        )
-    except Exception as e:
-        print(f"Skipped nbm snow_tot F{fxx:03d}: {e}")
-
-
 # ---------------------------------------------------------------------------
 # Model Runners
 # ---------------------------------------------------------------------------
 def run_hrrr(run_dt, run_str):
     for fxx in MODELS_CONFIG["hrrr"]["fxx_main"]:
-        H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
+        try:
+            H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
+            if H.idx is None:
+                print(f"Skipping hrrr F{fxx:03d}: not available for this cycle")
+                continue
+        except Exception:
+            print(f"Skipping hrrr F{fxx:03d}: unavailable")
+            continue
         plot_temp_dew_feels("hrrr", H, run_str, fxx)
         plot_ptype_rate_mslp_thickness("hrrr", H, run_str, fxx, mslp_search=":MSLMA:")
         plot_severe_suite("hrrr", H, run_str, fxx)
-    for fxx in MODELS_CONFIG["hrrr"]["fxx_extra"]:
-        H = Herbie(run_dt, model="hrrr", product="sfc", fxx=fxx)
         plot_snow_suite("hrrr", H, run_str, fxx)
-
-
-def run_gfs(run_dt, run_str):
-    for fxx in MODELS_CONFIG["gfs"]["fxx_main"]:
-        H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
-        plot_temp_dew_feels("gfs", H, run_str, fxx)
-        plot_ptype_rate_mslp_thickness("gfs", H, run_str, fxx, mslp_search=":PRMSL:")
-        if fxx <= 72:
-            plot_severe_suite("gfs", H, run_str, fxx)
-    for fxx in MODELS_CONFIG["gfs"]["fxx_extra"]:
-        H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
-        plot_snow_suite("gfs", H, run_str, fxx)
 
 
 def run_rrfs(run_dt, run_str):
     for fxx in MODELS_CONFIG["rrfs"]["fxx_main"]:
-        H = Herbie(run_dt, model="rrfs", product="prslev", fxx=fxx)
+        try:
+            H = Herbie(run_dt, model="rrfs", product="prslev", fxx=fxx)
+            if H.idx is None:
+                print(f"Skipping rrfs F{fxx:03d}: not available for this cycle")
+                continue
+        except Exception:
+            print(f"Skipping rrfs F{fxx:03d}: unavailable")
+            continue
         plot_temp_dew_feels("rrfs", H, run_str, fxx)
         plot_ptype_rate_mslp_thickness("rrfs", H, run_str, fxx)
         plot_severe_suite("rrfs", H, run_str, fxx)
         plot_snow_suite("rrfs", H, run_str, fxx)
 
 
-def run_refs(run_dt, run_str):
-    for fxx in MODELS_CONFIG["refs"]["fxx_main"]:
-        H = Herbie(run_dt, model="refs", product="mean", fxx=fxx)
-        plot_temp_dew_feels("refs", H, run_str, fxx)
-        plot_ptype_rate_mslp_thickness("refs", H, run_str, fxx)
-        plot_snow_suite("refs", H, run_str, fxx)
-
-
-def run_gefs(run_dt, run_str):
-    for fxx in MODELS_CONFIG["gefs"]["fxx_main"]:
-        H = Herbie(run_dt, model="gefs", product="atmos.5", member="avg", fxx=fxx)
-        plot_temp_dew_feels("gefs", H, run_str, fxx)
-        plot_ptype_rate_mslp_thickness("gefs", H, run_str, fxx, mslp_search=":PRMSL:")
-        plot_t850_h500_only("gefs", H, run_str, fxx)
-        plot_snow_suite("gefs", H, run_str, fxx)
-
-
-def run_ifs(run_dt, run_str):
-    for fxx in MODELS_CONFIG["ifs"]["fxx_main"]:
+def run_gfs(run_dt, run_str):
+    for fxx in MODELS_CONFIG["gfs"]["fxx_main"]:
         try:
-            H = Herbie(run_dt, model="ifs", product="oper", fxx=fxx)
+            H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
             if H.idx is None:
-                print(f"Skipped ifs F{fxx:03d}: index not yet available")
+                print(f"Skipping gfs F{fxx:03d}: not available for this cycle")
                 continue
-            plot_ifs_suite(run_str, fxx, H)
-        except Exception as e:
-            print(f"Skipped ifs F{fxx:03d}: {e}")
-
-
-def run_nbm(run_dt, run_str):
-    for fxx in MODELS_CONFIG["nbm"]["fxx_main"]:
-        H = Herbie(run_dt, model="nbm", product="co", fxx=fxx)
-        plot_temp_dew_feels("nbm", H, run_str, fxx)
-        plot_nbm_snow(H, run_str, fxx)
+        except Exception:
+            print(f"Skipping gfs F{fxx:03d}: unavailable")
+            continue
+        plot_temp_dew_feels("gfs", H, run_str, fxx)
+        plot_ptype_rate_mslp_thickness("gfs", H, run_str, fxx, mslp_search=":PRMSL:")
+        plot_severe_suite("gfs", H, run_str, fxx)
+        plot_snow_suite("gfs", H, run_str, fxx)
 
 
 # ---------------------------------------------------------------------------
@@ -920,17 +749,12 @@ def run_nbm(run_dt, run_str):
 # ---------------------------------------------------------------------------
 GROUPS = {
     "hrrr": [("hrrr", run_hrrr)],
+    "rrfs": [("rrfs", run_rrfs)],
     "gfs": [("gfs", run_gfs)],
-    "rrfs_refs": [("rrfs", run_rrfs), ("refs", run_refs)],
-    "gefs_ifs_nbm": [("gefs", run_gefs), ("ifs", run_ifs), ("nbm", run_nbm)],
     "all": [
         ("hrrr", run_hrrr),
         ("rrfs", run_rrfs),
-        ("refs", run_refs),
         ("gfs", run_gfs),
-        ("gefs", run_gefs),
-        ("ifs", run_ifs),
-        ("nbm", run_nbm),
     ],
 }
 
@@ -942,7 +766,7 @@ def main():
 
     run_dt = get_latest_cycle_utc()
     run_str = run_dt.strftime("%Y-%m-%d_%Hz")
-    print(f"Building weather model maps for cycle: {run_str} (group={args.group})")
+    print(f"Building severe weather model maps for cycle: {run_str} (group={args.group})")
 
     for model_name, fn in GROUPS[args.group]:
         print(f"--- Running {model_name.upper()} ---")
