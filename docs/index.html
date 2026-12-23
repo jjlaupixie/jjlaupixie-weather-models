@@ -3,14 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StormDeck — Weather Model Viewer</title>
+  <title>StormDeck — Severe Weather Model Viewer</title>
   <style>
     :root {
       --bg: #11161d;
       --panel: #1b222c;
       --panel-alt: #242d3a;
       --accent: #2b82d9;
-      --accent-hover: #3b93ec;
       --text: #eef2f6;
       --muted: #9aa7b8;
       --border: #2e3948;
@@ -20,7 +19,6 @@
       margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden;
     }
-    /* Top Navbar */
     .navbar {
       height: 48px; background: #141921; border-bottom: 1px solid var(--border);
       display: flex; align-items: center; justify-content: space-between; padding: 0 14px; flex-shrink: 0;
@@ -34,12 +32,9 @@
     }
     .tz-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
-    /* Main Workspace */
     .workspace { display: flex; flex: 1; overflow: hidden; }
-
-    /* Left Sidebar (Pivotal-style) */
     .sidebar {
-      width: 300px; background: var(--panel); border-right: 1px solid var(--border);
+      width: 310px; background: var(--panel); border-right: 1px solid var(--border);
       display: flex; flex-direction: column; padding: 10px; gap: 10px; overflow-y: auto; flex-shrink: 0;
     }
     .field-row { display: grid; grid-template-columns: 60px 1fr; align-items: center; gap: 6px; }
@@ -59,15 +54,17 @@
     }
     .valid-readout { font-size: 12px; color: #dce4ee; text-align: center; margin: 2px 0; font-weight: 600; }
 
-    /* Hour Grid */
-    .hour-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
+    /* Pivotal-style scrollable hourly grid */
+    .hour-grid {
+      display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;
+      max-height: 210px; overflow-y: auto; padding-right: 2px;
+    }
     .hr-btn {
       background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
-      border-radius: 3px; padding: 5px 0; font-size: 11px; font-weight: 600; cursor: pointer;
+      border-radius: 3px; padding: 4px 0; font-size: 10.5px; font-weight: 600; cursor: pointer;
     }
     .hr-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
-    /* Parameter Accordions */
     .acc-group { border: 1px solid var(--border); border-radius: 4px; overflow: hidden; margin-bottom: 6px; }
     .acc-head {
       background: #203b5a; color: #fff; padding: 7px 10px; font-size: 12px; font-weight: 700;
@@ -81,33 +78,18 @@
     }
     .param-item:hover { background: #232d3b; }
     .param-item.active { background: #2b82d933; color: #fff; font-weight: 700; border-left: 3px solid var(--accent); }
-    .param-item.disabled {
-      color: #566270;
-      opacity: 0.55;
-      cursor: not-allowed;
-      background: transparent;
-    }
-    .param-item.disabled:hover {
-      background: transparent;
-    }
+    .param-item.disabled { color: #566270; opacity: 0.55; cursor: not-allowed; }
+    .param-item.disabled:hover { background: transparent; }
 
-    /* Map Stage */
-    .stage {
-      flex: 1; display: flex; flex-direction: column; background: var(--bg); overflow: hidden;
-    }
-    .map-wrap {
-      flex: 1; display: flex; align-items: center; justify-content: center; padding: 10px; overflow: hidden;
-    }
-    .map-wrap img {
-      max-width: 100%; max-height: 100%; border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,0.45);
-    }
+    .stage { flex: 1; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
+    .map-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 10px; overflow: hidden; }
+    .map-wrap img { max-width: 100%; max-height: 100%; border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,0.45); }
     .timeline {
       height: 46px; background: var(--panel); border-top: 1px solid var(--border);
       display: flex; align-items: center; gap: 10px; padding: 0 14px; flex-shrink: 0;
     }
     .timeline input[type="range"] { flex: 1; }
 
-    /* Model Picker Modal */
     .modal-bg {
       display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.72);
       z-index: 100; align-items: center; justify-content: center; padding: 16px;
@@ -115,10 +97,10 @@
     .modal-bg.open { display: flex; }
     .modal {
       background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-      width: 100%; max-width: 680px; padding: 16px;
+      width: 100%; max-width: 560px; padding: 16px;
     }
     .modal h3 { margin: 0 0 12px 0; font-size: 14px; letter-spacing: 0.5px; color: var(--muted); text-transform: uppercase; }
-    .model-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+    .model-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
     .m-card {
       background: var(--panel-alt); border: 1px solid var(--border); border-radius: 6px;
       padding: 12px; cursor: pointer; text-align: left; color: var(--text);
@@ -131,17 +113,18 @@
       body { height: auto; overflow-y: auto; }
       .workspace { flex-direction: column; }
       .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
+      .model-cards { grid-template-columns: 1fr; }
       .map-wrap img { max-height: 60vh; }
     }
   </style>
 </head>
 <body>
   <div class="navbar">
-    <div class="brand">STORM<span>DECK</span> <span style="font-size:11px;color:#9aa7b8;font-weight:500;">// jjlaupixie</span></div>
+    <div class="brand">STORM<span>DECK</span> <span style="font-size:11px;color:#9aa7b8;font-weight:500;">// Severe Suite</span></div>
     <div class="tz-toggle">
       <span>Time:</span>
-      <button class="tz-btn active" id="tzCST">CST</button>
-      <button class="tz-btn" id="tzEST">EST</button>
+      <button class="tz-btn" id="tzCST">CST</button>
+      <button class="tz-btn active" id="tzEST">EST</button>
     </div>
   </div>
 
@@ -193,7 +176,6 @@
     </main>
   </div>
 
-  <!-- Model Picker Modal -->
   <div class="modal-bg" id="modelModal">
     <div class="modal">
       <h3>Jump into a model</h3>
@@ -203,31 +185,14 @@
 
   <script>
     const MODEL_META = {
-      hrrr: { name: "HRRR",      desc: "Today & storm timing (0–18h)" },
-      rrfs: { name: "RRFS",      desc: "Next few days (3 km, 0–84h)" },
-      refs: { name: "REFS",      desc: "3 km regional ensemble (0–60h)" },
-      nbm:  { name: "NWS Blend", desc: "NBM consensus guidance" },
-      gfs:  { name: "GFS",       desc: "Week ahead & synoptic trends" },
-      gefs: { name: "GEFS",      desc: "Global ensemble mean (0–16d)" },
-      ifs:  { name: "ECMWF",     desc: "Euro open data (0–120h+)" }
+      hrrr: { name: "HRRR", desc: "3 km • Chase day & timing (F000–F048 hrly)" },
+      rrfs: { name: "RRFS", desc: "3 km • NWS mesoscale (F000–F084 hrly)" },
+      gfs:  { name: "GFS",  desc: "Global • Severe & pattern (F000–F240)" }
     };
 
     const PARAM_GROUPS = {
-      "Surface & Precipitation": {
-        t2m:          "2m Temperature (°F)",
-        t2m_wind:     "2m Temp (°F) & Wind Barbs",
-        d2m:          "2m Dew Point (°F)",
-        feels:        "Wind Chill / Heat Index (°F)",
-        ptype_rate:   "Precip Type, Rate & MSLP",
-        prate_mslp:   "Precip Rate & MSLP (mb)",
-        refc:         "Composite Reflectivity (dBZ)"
-      },
-      "Winter Weather": {
-        snow_tot:     "Total Snowfall (10:1, in)",
-        snow_kuchera: "Total Snowfall (Kuchera, in)",
-        snod:         "Snow Depth (in)"
-      },
       "Severe Weather": {
+        refc:         "Composite Reflectivity (dBZ)",
         cape:         "Surface-Based CAPE (J/kg)",
         mucape:       "Most Unstable CAPE (J/kg)",
         lr03_cape:    "0-3 km Lapse Rate (CAPE > 500)",
@@ -235,14 +200,21 @@
         shear06:      "Bulk Shear: Sfc-500 mb (kt)",
         srh3:         "0-3 km SRH (m²/s²)"
       },
-      "Upper Air": {
-        t850:         "850 mb Temp (°C)",
-        h500:         "500 mb Height (dam)"
+      "Surface & Precipitation": {
+        ptype_rate:   "Precip Type, dBZ & MSLP",
+        t2m:          "2m Temperature (°F)",
+        d2m:          "2m Dew Point (°F)",
+        feels:        "Wind Chill / Heat Index (°F)"
+      },
+      "Winter & Upper Air": {
+        snow_tot:     "Total Snowfall (10:1, in)",
+        snow_kuchera: "Total Snowfall (Kuchera, in)",
+        t850:         "850 mb Temp (°C)"
       }
     };
 
     let manifest = null;
-    let state = { model: "hrrr", region: "ohio", run: "", param: "t2m", hrIdx: 0, tzOffset: -6, tzName: "CST" };
+    let state = { model: "hrrr", region: "ohio", run: "", param: "ptype_rate", hrIdx: 0, tzOffset: -5, tzName: "EST" };
 
     const el = id => document.getElementById(id);
 
@@ -377,7 +349,6 @@
       el("mapImg").src = `images/${state.model}/${state.run}/${state.param}_${state.region}_f${String(fxx).padStart(3,"0")}.png?t=${Date.now()}`;
     }
 
-    // Events
     el("openModelModal").onclick = () => { buildModelCards(); el("modelModal").classList.add("open"); };
     el("modelModal").onclick = e => { if (e.target.id === "modelModal") e.target.classList.remove("open"); };
     el("regionSelect").onchange = e => { state.region = e.target.value; renderViewer(); };
@@ -401,12 +372,11 @@
     el("tzCST").onclick = () => { state.tzOffset = -6; state.tzName = "CST"; el("tzCST").classList.add("active"); el("tzEST").classList.remove("active"); renderViewer(); };
     el("tzEST").onclick = () => { state.tzOffset = -5; state.tzName = "EST"; el("tzEST").classList.add("active"); el("tzCST").classList.remove("active"); renderViewer(); };
 
-    // Load manifest
     fetch(`manifest.json?t=${Date.now()}`)
       .then(r => r.json())
       .then(data => {
         manifest = data;
-        const firstModel = Object.keys(manifest.models)[0] || "hrrr";
+        const firstModel = ["hrrr", "rrfs", "gfs"].find(m => manifest.models?.[m]) || Object.keys(manifest.models)[0];
         state.model = firstModel;
         syncRuns();
       })
