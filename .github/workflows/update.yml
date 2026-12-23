@@ -11,28 +11,30 @@ permissions:
 jobs:
   build-maps:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        group: [hrrr, gfs, rrfs_refs, gefs_ifs_nbm]
+        group: [hrrr, rrfs, gfs]
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Conda environment
+      - name: Set up Miniconda
         uses: conda-incubator/setup-miniconda@v3
         with:
           auto-update-conda: true
           python-version: "3.11"
           channels: conda-forge
+          channel-priority: strict
 
-      - name: Install weather packages
+      - name: Install weather libraries
         shell: bash -el {0}
         run: |
-          conda install -y -c conda-forge herbie-data xarray cfgrib eccodes matplotlib cartopy numpy
+          conda install -y -c conda-forge herbie-data xarray cfgrib eccodes matplotlib cartopy numpy scipy
 
-      - name: Generate model maps (${{ matrix.group }})
+      - name: Generate maps (${{ matrix.group }})
         shell: bash -el {0}
         run: |
           python make_maps.py --group ${{ matrix.group }}
@@ -43,7 +45,6 @@ jobs:
           name: maps-${{ matrix.group }}
           path: docs/images/
           if-no-files-found: ignore
-          retention-days: 1
 
   commit-maps:
     needs: build-maps
@@ -55,62 +56,61 @@ jobs:
       - name: Download all map artifacts
         uses: actions/download-artifact@v4
         with:
-          path: downloaded-maps
+          path: artifacts/
 
       - name: Merge maps into docs/images
         run: |
           mkdir -p docs/images
-          for dir in downloaded-maps/maps-*; do
+          for dir in artifacts/maps-*; do
             if [ -d "$dir" ]; then
-              cp -r "$dir"/* docs/images/ || true
+              cp -r "$dir"/* docs/images/ 2>/dev/null || true
             fi
           done
 
       - name: Rebuild docs/manifest.json
         run: |
-          python3 - <<'EOF'
+          python - << 'EOF'
           import json, os, re
 
           base = "docs/images"
           manifest = {"models": {}}
-          pat = re.compile(r"^(.+)_(conus|midwest|ohio|chicago|milwaukee|oklahoma|tennessee)_f(\d{3})\.png$")
+          pat = re.compile(r"^(.+)_([a-z]+)_f(\d{3})\.png$")
 
           if os.path.isdir(base):
               for model in sorted(os.listdir(base)):
-                  mpath = os.path.join(base, model)
-                  if not os.path.isdir(mpath):
+                  mdir = os.path.join(base, model)
+                  if not os.path.isdir(mdir):
                       continue
-                  for run in sorted(os.listdir(mpath)):
-                      rpath = os.path.join(mpath, run)
-                      if not os.path.isdir(rpath):
+                  manifest["models"][model] = {}
+                  for run in sorted(os.listdir(mdir)):
+                      rdir = os.path.join(mdir, run)
+                      if not os.path.isdir(rdir):
                           continue
-                      for fname in sorted(os.listdir(rpath)):
-                          m = pat.match(fname)
+                      params = {}
+                      for fn in os.listdir(rdir):
+                          m = pat.match(fn)
                           if not m:
                               continue
-                          param, _dom, fxx_str = m.groups()
-                          fxx = int(fxx_str)
-                          manifest["models"].setdefault(model, {}).setdefault(run, {}).setdefault(param, set()).add(fxx)
-
-          # Convert sets to sorted lists
-          for model in manifest["models"]:
-              for run in manifest["models"][model]:
-                  for param in manifest["models"][model][run]:
-                      manifest["models"][model][run][param] = sorted(manifest["models"][model][run][param])
+                          param, _region, fxx = m.group(1), m.group(2), int(m.group(3))
+                          params.setdefault(param, set()).add(fxx)
+                      if params:
+                          manifest["models"][model][run] = {
+                              k: sorted(v) for k, v in sorted(params.items())
+                          }
 
           with open("docs/manifest.json", "w") as f:
               json.dump(manifest, f, indent=2)
           print("Wrote docs/manifest.json with models:", list(manifest["models"].keys()))
           EOF
 
-      - name: Commit updated images and manifest
+      - name: Commit and push updated maps
         run: |
           git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add docs/images/ docs/manifest.json
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/images docs/manifest.json
           if git diff --staged --quiet; then
             echo "No new maps to commit."
           else
-            git commit -m "Auto-update weather model maps & manifest"
+            git commit -m "Update severe weather maps (HRRR, RRFS, GFS)"
             git push
           fi
