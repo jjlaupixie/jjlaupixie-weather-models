@@ -54,10 +54,9 @@
     }
     .valid-readout { font-size: 12px; color: #dce4ee; text-align: center; margin: 2px 0; font-weight: 600; }
 
-    /* Pivotal-style scrollable hourly grid */
     .hour-grid {
       display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;
-      max-height: 210px; overflow-y: auto; padding-right: 2px;
+      max-height: 190px; overflow-y: auto; padding-right: 2px;
     }
     .hr-btn {
       background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
@@ -185,30 +184,31 @@
 
   <script>
     const MODEL_META = {
-      hrrr: { name: "HRRR", desc: "3 km • Chase day & timing (F000–F048 hrly)" },
-      rrfs: { name: "RRFS", desc: "3 km • NWS mesoscale (F000–F084 hrly)" },
-      gfs:  { name: "GFS",  desc: "Global • Severe & pattern (F000–F240)" }
+      hrrr: { name: "HRRR", desc: "3 km • Hourly F00–F18, ext. F48" },
+      rrfs: { name: "RRFS", desc: "3 km • NWS mesoscale (F00–F84)" },
+      gfs:  { name: "GFS",  desc: "Global • Severe & pattern (F00–F240)" }
     };
 
     const PARAM_GROUPS = {
       "Severe Weather": {
         refc:         "Composite Reflectivity (dBZ)",
+        refd1km:      "1 km AGL Reflectivity (dBZ)",
+        refc_uh:      "Reflectivity, UH > 75 m²/s²",
+        stp:          "Significant Tornado Parameter (SigTor)",
         cape:         "Surface-Based CAPE (J/kg)",
         mucape:       "Most Unstable CAPE (J/kg)",
-        lr03_cape:    "0-3 km Lapse Rate (CAPE > 500)",
-        lr75:         "700-500 mb Lapse Rate (°C/km)",
-        shear06:      "Bulk Shear: Sfc-500 mb (kt)",
+        shear06:      "Bulk Shear: 0-6 km AGL (kt)",
         srh3:         "0-3 km SRH (m²/s²)"
       },
       "Surface & Precipitation": {
-        ptype_rate:   "Precip Type, dBZ & MSLP",
-        t2m:          "2m Temperature (°F)",
-        d2m:          "2m Dew Point (°F)",
-        feels:        "Wind Chill / Heat Index (°F)"
+        ptype_rate:   "Precip Type, Rate & MSLP",
+        t2m_wind:     "2m AGL Temp & Wind Barbs",
+        d2m_wind:     "2m AGL Dew Point & Wind Barbs",
+        feels:        "2m Wind Chill / Heat Index (°F)"
       },
       "Winter & Upper Air": {
-        snow_tot:     "Total Snowfall (10:1, in)",
         snow_kuchera: "Total Snowfall (Kuchera, in)",
+        snow_tot:     "Total Snowfall (10:1, in)",
         t850:         "850 mb Temp (°C)"
       }
     };
