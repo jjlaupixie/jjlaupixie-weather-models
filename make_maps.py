@@ -51,10 +51,29 @@ MODELS_CONFIG = {
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-def get_latest_cycle_utc(hours_back=2):
+def get_latest_cycle_utc(hours_back=5):
     now = datetime.now(timezone.utc) - timedelta(hours=hours_back)
     hour = 12 if now.hour >= 12 else 0
     return datetime(now.year, now.month, now.day, hour, 0)
+
+
+def find_latest_available_cycle(model, product, probe_fxx=12, max_lookback_cycles=4):
+    """Walk back 12h at a time until we find a cycle that actually exists on AWS."""
+    base = get_latest_cycle_utc(hours_back=5)
+    for i in range(max_lookback_cycles):
+        cand = base - timedelta(hours=12 * i)
+        try:
+            H = Herbie(cand, model=model, product=product, fxx=probe_fxx)
+            if H.idx is not None:
+                return cand
+        except Exception:
+            continue
+    return base
+
+
+def to_celsius(arr):
+    """Only convert Kelvin -> Celsius when values are realistically in Kelvin."""
+    return arr - 273.15 if np.nanmedian(arr) > 100.0 else arr
 
 
 def safe_herbie_xarray(H, search, **kwargs):
@@ -437,7 +456,7 @@ def plot_ptype_rate_mslp_thickness(model, H, run_str, fxx, mslp_search=":(PRMSL|
         if rain_m is None and snow_m is None:
             try:
                 ds_t = safe_herbie_xarray(H, ":TMP:2 m")
-                t2m_f = (get_var(ds_t, ["t2m", "t"]) - 273.15) * 9 / 5 + 32
+                t2m_f = to_celsius(get_var(ds_t, ["t2m", "t"])) * 9 / 5 + 32
                 rain_m = t2m_f > 32.0
                 snow_m = t2m_f <= 32.0
             except Exception:
@@ -514,7 +533,7 @@ def plot_temp_dew_feels(model, H, run_str, fxx):
     try:
         ds_t = safe_herbie_xarray(H, ":TMP:2 m")
         lon, lat = get_lat_lon(ds_t)
-        t2m_c = get_var(ds_t, ["t2m", "t"]) - 273.15
+        t2m_c = to_celsius(get_var(ds_t, ["t2m", "t"]))
         t2m_f = t2m_c * 9 / 5 + 32
 
         u_kt = v_kt = wind_mph = None
@@ -539,7 +558,7 @@ def plot_temp_dew_feels(model, H, run_str, fxx):
         rh = None
         try:
             ds_d = safe_herbie_xarray(H, ":DPT:2 m")
-            d2m_c = get_var(ds_d, ["d2m", "dpt"]) - 273.15
+            d2m_c = to_celsius(get_var(ds_d, ["d2m", "dpt"]))
             plot_all_domains(
                 model, run_str, fxx, "d2m_wind", lon, lat, d2m_c * 9 / 5 + 32,
                 "2m Dew Point (°F) & 10m Wind", "°F", "BrBG", np.arange(0, 82, 4),
@@ -668,7 +687,6 @@ def plot_severe_suite(model, H, run_str, fxx):
     # 8. Significant Tornado Parameter (SigTor / STP — simplified classic formula)
     if sbcape is not None and srh is not None and shear_ms is not None:
         try:
-            # Estimate LCL term using T-Td approximation when LCL isn't directly read
             lcl_term = np.ones_like(sbcape)
             try:
                 ds_t2 = safe_herbie_xarray(H, ":TMP:2 m")
@@ -691,7 +709,7 @@ def plot_severe_suite(model, H, run_str, fxx):
     try:
         ds_t850 = safe_herbie_xarray(H, ":TMP:850 mb")
         lon8, lat8 = get_lat_lon(ds_t850)
-        t850_c = get_var(ds_t850, ["t"]) - 273.15
+        t850_c = to_celsius(get_var(ds_t850, ["t"]))
         plot_all_domains(
             model, run_str, fxx, "t850", lon8, lat8, t850_c,
             "850 mb Temperature (°C)", "°C", "RdYlBu_r", np.arange(-24, 28, 2),
@@ -717,7 +735,7 @@ def plot_snow_suite(model, H, run_str, fxx):
 
         try:
             ds_t = safe_herbie_xarray(H, ":TMP:2 m")
-            t_c = get_var(ds_t, ["t2m", "t"]) - 273.15
+            t_c = to_celsius(get_var(ds_t, ["t2m", "t"]))
             kuch_in = weasd_in * calc_kuchera_ratio(t_c)
             kuch_in = np.where(kuch_in < 0.25, np.nan, kuch_in)
             plot_all_domains(
@@ -749,11 +767,17 @@ def run_hrrr(run_dt, run_str):
 
 
 def run_rrfs(run_dt, run_str):
+    actual_dt = find_latest_available_cycle("rrfs", "prslev", probe_fxx=12)
+    actual_str = actual_dt.strftime("%Y-%m-%d_%Hz")
+    if actual_dt != run_dt:
+        print(f"RRFS: using completed cycle {actual_str} (instead of {run_str})")
+
+    logged_inv = False
     for fxx in MODELS_CONFIG["rrfs"]["fxx_main"]:
         H = None
         for prod in ("prslev", "natlev"):
             try:
-                cand = Herbie(run_dt, model="rrfs", product=prod, fxx=fxx)
+                cand = Herbie(actual_dt, model="rrfs", product=prod, fxx=fxx)
                 if cand.idx is not None:
                     H = cand
                     break
@@ -762,24 +786,41 @@ def run_rrfs(run_dt, run_str):
         if H is None:
             print(f"Skipping rrfs F{fxx:03d}: unavailable")
             continue
-        plot_temp_dew_feels("rrfs", H, run_str, fxx)
-        plot_ptype_rate_mslp_thickness("rrfs", H, run_str, fxx)
-        plot_severe_suite("rrfs", H, run_str, fxx)
-        plot_snow_suite("rrfs", H, run_str, fxx)
+
+        # One-time inventory printout so we can fix every remaining RRFS Errno 2
+        if not logged_inv and fxx >= 6:
+            logged_inv = True
+            try:
+                inv = H.inventory()
+                print("=== RRFS INVENTORY SAMPLE (F{:03d}) ===".format(fxx))
+                cols = [c for c in ["variable", "level", "search_this"] if c in inv.columns]
+                print(inv[cols].head(80).to_string())
+            except Exception as e:
+                print(f"Could not print RRFS inventory: {e}")
+
+        plot_temp_dew_feels("rrfs", H, actual_str, fxx)
+        plot_ptype_rate_mslp_thickness("rrfs", H, actual_str, fxx)
+        plot_severe_suite("rrfs", H, actual_str, fxx)
+        plot_snow_suite("rrfs", H, actual_str, fxx)
 
 
 def run_gfs(run_dt, run_str):
+    actual_dt = find_latest_available_cycle("gfs", "pgrb2.0p25", probe_fxx=12)
+    actual_str = actual_dt.strftime("%Y-%m-%d_%Hz")
+    if actual_dt != run_dt:
+        print(f"GFS: using completed cycle {actual_str} (instead of {run_str})")
+
     for fxx in MODELS_CONFIG["gfs"]["fxx_main"]:
         try:
-            H = Herbie(run_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
+            H = Herbie(actual_dt, model="gfs", product="pgrb2.0p25", fxx=fxx)
             if H.idx is None:
                 continue
         except Exception:
             continue
-        plot_temp_dew_feels("gfs", H, run_str, fxx)
-        plot_ptype_rate_mslp_thickness("gfs", H, run_str, fxx, mslp_search=":PRMSL:")
-        plot_severe_suite("gfs", H, run_str, fxx)
-        plot_snow_suite("gfs", H, run_str, fxx)
+        plot_temp_dew_feels("gfs", H, actual_str, fxx)
+        plot_ptype_rate_mslp_thickness("gfs", H, actual_str, fxx, mslp_search=":PRMSL:")
+        plot_severe_suite("gfs", H, actual_str, fxx)
+        plot_snow_suite("gfs", H, actual_str, fxx)
 
 
 # ---------------------------------------------------------------------------
@@ -802,7 +843,7 @@ def main():
     parser.add_argument("--group", default="all", choices=list(GROUPS.keys()))
     args = parser.parse_args()
 
-    run_dt = get_latest_cycle_utc()
+    run_dt = get_latest_cycle_utc(hours_back=5)
     run_str = run_dt.strftime("%Y-%m-%d_%Hz")
     print(f"Building severe weather model maps for cycle: {run_str} (group={args.group})")
 
