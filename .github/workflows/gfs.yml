@@ -29,7 +29,7 @@ jobs:
           channels: conda-forge
           channel-priority: strict
 
-          - name: Install weather libraries
+      - name: Install weather libraries
         shell: bash -el {0}
         run: |
           conda install -y -c conda-forge "jasper=4" eccodes cfgrib herbie-data xarray matplotlib cartopy numpy scipy
