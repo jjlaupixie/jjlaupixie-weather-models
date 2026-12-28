@@ -32,11 +32,13 @@ jobs:
       - name: Install weather libraries
         shell: bash -el {0}
         run: |
-          conda install -y -c conda-forge herbie-data xarray cfgrib eccodes jasper matplotlib cartopy numpy scipy
+          conda install -y -c conda-forge "jasper=4" eccodes cfgrib herbie-data xarray matplotlib cartopy numpy scipy
+          ls -la "$CONDA_PREFIX/lib"/libjasper* || true
 
       - name: Generate RRFS maps
         shell: bash -el {0}
         run: |
+          export LD_LIBRARY_PATH="$CONDA_PREFIX/lib:${LD_LIBRARY_PATH:-}"
           python make_maps.py --group rrfs
 
       - name: Rebuild docs/manifest.json
