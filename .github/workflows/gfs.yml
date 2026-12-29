@@ -26,7 +26,7 @@ jobs:
       - name: Install weather libraries
         shell: bash -el {0}
         run: |
-          conda install -y --solver=classic -c conda-forge herbie-data xarray cfgrib eccodes jasper matplotlib cartopy numpy scipy
+          conda install -y -c conda-forge herbie-data xarray cfgrib eccodes jasper matplotlib cartopy numpy scipy
 
       - name: Generate GFS maps
         shell: bash -el {0}
