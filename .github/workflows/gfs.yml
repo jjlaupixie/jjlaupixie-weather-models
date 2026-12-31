@@ -21,13 +21,6 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cache Conda environment
-        id: cache-conda
-        uses: actions/cache@v4
-        with:
-          path: /home/runner/miniconda3/envs/wx
-          key: wx-conda-linux-py311-eccodes237-jasper42
-
       - name: Set up Miniconda
         uses: conda-incubator/setup-miniconda@v3
         with:
@@ -37,15 +30,21 @@ jobs:
           channel-priority: strict
           activate-environment: wx
 
-      - name: Install weather libraries (only on cache miss)
-        if: steps.cache-conda.outputs.cache-hit != 'true'
-        shell: bash -el {0}
-        run: |
-          conda install -y -c conda-forge "eccodes<2.38" "jasper=4.2.*" cfgrib herbie-data xarray matplotlib cartopy numpy scipy
+      - name: Cache Conda environment
+        uses: actions/cache@v4
+        with:
+          path: /home/runner/miniconda3/envs/wx
+          key: wx-conda-v2-linux-py311-eccodes237-jasper42
 
-      - name: Verify libjasper symlink and imports
+      - name: Install weather libraries if missing
         shell: bash -el {0}
         run: |
+          if python -c "import eccodes, cfgrib, herbie" 2>/dev/null; then
+            echo "Cached environment verified OK!"
+          else
+            echo "Installing weather libraries into wx..."
+            conda install -y -c conda-forge "eccodes<2.38" "jasper=4.2.*" cfgrib herbie-data xarray matplotlib cartopy numpy scipy
+          fi
           if [ ! -e "$CONDA_PREFIX/lib/libjasper.so.7" ]; then
             TARGET=$(ls "$CONDA_PREFIX/lib"/libjasper.so.* 2>/dev/null | head -n 1 || true)
             if [ -n "$TARGET" ]; then
