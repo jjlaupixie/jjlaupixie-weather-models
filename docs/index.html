@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>StormDeck — Severe Weather Model Viewer</title>
+  <title>StormDeck — Weather Model Viewer</title>
   <style>
     :root {
       --bg: #11161d;
       --panel: #1b222c;
       --panel-alt: #242d3a;
       --accent: #2b82d9;
+      --accent-hover: #3b93ec;
       --text: #eef2f6;
       --muted: #9aa7b8;
       --border: #2e3948;
@@ -19,6 +20,7 @@
       margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100vh; overflow: hidden;
     }
+    /* Top Navbar */
     .navbar {
       height: 48px; background: #141921; border-bottom: 1px solid var(--border);
       display: flex; align-items: center; justify-content: space-between; padding: 0 14px; flex-shrink: 0;
@@ -32,9 +34,12 @@
     }
     .tz-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
+    /* Main Workspace */
     .workspace { display: flex; flex: 1; overflow: hidden; }
+
+    /* Left Sidebar (Pivotal-style) */
     .sidebar {
-      width: 310px; background: var(--panel); border-right: 1px solid var(--border);
+      width: 300px; background: var(--panel); border-right: 1px solid var(--border);
       display: flex; flex-direction: column; padding: 10px; gap: 10px; overflow-y: auto; flex-shrink: 0;
     }
     .field-row { display: grid; grid-template-columns: 60px 1fr; align-items: center; gap: 6px; }
@@ -54,16 +59,15 @@
     }
     .valid-readout { font-size: 12px; color: #dce4ee; text-align: center; margin: 2px 0; font-weight: 600; }
 
-    .hour-grid {
-      display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px;
-      max-height: 190px; overflow-y: auto; padding-right: 2px;
-    }
+    /* Hour Grid */
+    .hour-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
     .hr-btn {
       background: var(--panel-alt); color: var(--text); border: 1px solid var(--border);
-      border-radius: 3px; padding: 4px 0; font-size: 10.5px; font-weight: 600; cursor: pointer;
+      border-radius: 3px; padding: 5px 0; font-size: 11px; font-weight: 600; cursor: pointer;
     }
     .hr-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
 
+    /* Parameter Accordions */
     .acc-group { border: 1px solid var(--border); border-radius: 4px; overflow: hidden; margin-bottom: 6px; }
     .acc-head {
       background: #203b5a; color: #fff; padding: 7px 10px; font-size: 12px; font-weight: 700;
@@ -77,18 +81,48 @@
     }
     .param-item:hover { background: #232d3b; }
     .param-item.active { background: #2b82d933; color: #fff; font-weight: 700; border-left: 3px solid var(--accent); }
-    .param-item.disabled { color: #566270; opacity: 0.55; cursor: not-allowed; }
-    .param-item.disabled:hover { background: transparent; }
+    .param-item.disabled {
+      color: #566270;
+      opacity: 0.55;
+      cursor: not-allowed;
+      background: transparent;
+    }
+    .param-item.disabled:hover {
+      background: transparent;
+    }
 
-    .stage { flex: 1; display: flex; flex-direction: column; background: var(--bg); overflow: hidden; }
-    .map-wrap { flex: 1; display: flex; align-items: center; justify-content: center; padding: 10px; overflow: hidden; }
-    .map-wrap img { max-width: 100%; max-height: 100%; border-radius: 6px; box-shadow: 0 6px 24px rgba(0,0,0,0.45); }
+    /* Map Stage + Zoom/Pan */
+    .stage {
+      flex: 1; display: flex; flex-direction: column; background: var(--bg); overflow: hidden;
+    }
+    .map-wrap {
+      flex: 1; display: flex; align-items: center; justify-content: center;
+      padding: 10px; overflow: hidden; position: relative; touch-action: none; cursor: grab;
+    }
+    .map-wrap:active { cursor: grabbing; }
+    .map-wrap img {
+      max-width: 100%; max-height: 100%; border-radius: 6px;
+      box-shadow: 0 6px 24px rgba(0,0,0,0.45);
+      transform-origin: center center;
+      transition: transform 0.05s linear;
+      will-change: transform;
+      user-select: none;
+      -webkit-user-drag: none;
+    }
+    #resetZoomBtn {
+      position: absolute; top: 14px; right: 14px; z-index: 20;
+      background: rgba(20, 24, 31, 0.9); color: #fff;
+      border: 1px solid rgba(255,255,255,0.22); border-radius: 6px;
+      padding: 6px 12px; font-size: 12px; font-weight: 600;
+      cursor: pointer; display: none;
+    }
     .timeline {
       height: 46px; background: var(--panel); border-top: 1px solid var(--border);
       display: flex; align-items: center; gap: 10px; padding: 0 14px; flex-shrink: 0;
     }
     .timeline input[type="range"] { flex: 1; }
 
+    /* Model Picker Modal */
     .modal-bg {
       display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.72);
       z-index: 100; align-items: center; justify-content: center; padding: 16px;
@@ -96,10 +130,10 @@
     .modal-bg.open { display: flex; }
     .modal {
       background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-      width: 100%; max-width: 560px; padding: 16px;
+      width: 100%; max-width: 680px; padding: 16px;
     }
     .modal h3 { margin: 0 0 12px 0; font-size: 14px; letter-spacing: 0.5px; color: var(--muted); text-transform: uppercase; }
-    .model-cards { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+    .model-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
     .m-card {
       background: var(--panel-alt); border: 1px solid var(--border); border-radius: 6px;
       padding: 12px; cursor: pointer; text-align: left; color: var(--text);
@@ -112,19 +146,17 @@
       body { height: auto; overflow-y: auto; }
       .workspace { flex-direction: column; }
       .sidebar { width: 100%; border-right: none; border-bottom: 1px solid var(--border); }
-      .model-cards { grid-template-columns: 1fr; }
       .map-wrap img { max-height: 60vh; }
     }
   </style>
 </head>
 <body>
   <div class="navbar">
-    <div class="brand">STORM<span>DECK</span> <span style="font-size:11px;color:#9aa7b8;font-weight:500;">// Severe Suite</span></div>
+    <div class="brand">STORM<span>DECK</span> <span style="font-size:11px;color:#9aa7b8;font-weight:500;">// jjlaupixie</span></div>
     <div class="tz-toggle">
       <span>Time:</span>
-      <button class="tz-btn" id="tzUTC">UTC</button>
-      <button class="tz-btn" id="tzCST">CST</button>
-      <button class="tz-btn active" id="tzEST">EST</button>
+      <button class="tz-btn active" id="tzCST">CST</button>
+      <button class="tz-btn" id="tzEST">EST</button>
     </div>
   </div>
 
@@ -140,11 +172,6 @@
         <select id="regionSelect">
           <option value="ohio">Ohio / Dent</option>
           <option value="conus">CONUS</option>
-          <option value="midwest">Midwest</option>
-          <option value="oklahoma">Oklahoma</option>
-          <option value="chicago">Chicago</option>
-          <option value="milwaukee">Milwaukee</option>
-          <option value="tennessee">Tennessee</option>
         </select>
       </div>
 
@@ -165,7 +192,8 @@
     </aside>
 
     <main class="stage">
-      <div class="map-wrap">
+      <div class="map-wrap" id="mapWrap">
+        <button id="resetZoomBtn" type="button">Reset Zoom</button>
         <img id="mapImg" alt="Weather model map" />
       </div>
       <div class="timeline">
@@ -176,6 +204,7 @@
     </main>
   </div>
 
+  <!-- Model Picker Modal -->
   <div class="modal-bg" id="modelModal">
     <div class="modal">
       <h3>Jump into a model</h3>
@@ -185,37 +214,46 @@
 
   <script>
     const MODEL_META = {
-      hrrr: { name: "HRRR", desc: "3 km • Hourly F00–F18, ext. F48" },
-      rrfs: { name: "RRFS", desc: "3 km • NWS mesoscale (F00–F84)" },
-      gfs:  { name: "GFS",  desc: "Global • Severe & pattern (F00–F240)" }
+      hrrr: { name: "HRRR",      desc: "Today & storm timing (0–48h)" },
+      rrfs: { name: "RRFS",      desc: "Next few days (3 km, 0–48h)" },
+      gfs:  { name: "GFS",       desc: "Week ahead & synoptic trends" },
+      refs: { name: "REFS",      desc: "3 km regional ensemble" },
+      nbm:  { name: "NWS Blend", desc: "NBM consensus guidance" },
+      gefs: { name: "GEFS",      desc: "Global ensemble mean" },
+      ifs:  { name: "ECMWF",     desc: "Euro open data" }
     };
 
     const PARAM_GROUPS = {
+      "Surface & Precipitation": {
+        t2m_wind:     "2m Temp (°F) & Wind Barbs",
+        t2m:          "2m Temperature (°F)",
+        d2m:          "2m Dew Point (°F)",
+        feels:        "Wind Chill / Heat Index (°F)",
+        ptype_rate:   "Precip Type, Rate & MSLP",
+        prate_mslp:   "Precip Rate & MSLP (mb)",
+        refc:         "Composite Reflectivity (dBZ)"
+      },
+      "Winter Weather": {
+        snow_tot:     "Total Snowfall (10:1, in)",
+        snow_kuchera: "Total Snowfall (Kuchera, in)",
+        snod:         "Snow Depth (in)"
+      },
       "Severe Weather": {
-        refc:         "Composite Reflectivity (dBZ)",
-        refd1km:      "1 km AGL Reflectivity (dBZ)",
-        refc_uh:      "Reflectivity, UH > 75 m²/s²",
-        stp:          "Significant Tornado Parameter (SigTor)",
         cape:         "Surface-Based CAPE (J/kg)",
         mucape:       "Most Unstable CAPE (J/kg)",
-        shear06:      "Bulk Shear: 0-6 km AGL (kt)",
+        lr03_cape:    "0-3 km Lapse Rate (CAPE > 500)",
+        lr75:         "700-500 mb Lapse Rate (°C/km)",
+        shear06:      "Bulk Shear: Sfc-500 mb (kt)",
         srh3:         "0-3 km SRH (m²/s²)"
       },
-      "Surface & Precipitation": {
-        ptype_rate:   "Precip Type, Rate & MSLP",
-        t2m_wind:     "2m AGL Temp & Wind Barbs",
-        d2m_wind:     "2m AGL Dew Point & Wind Barbs",
-        feels:        "2m Wind Chill / Heat Index (°F)"
-      },
-      "Winter & Upper Air": {
-        snow_kuchera: "Total Snowfall (Kuchera, in)",
-        snow_tot:     "Total Snowfall (10:1, in)",
-        t850:         "850 mb Temp (°C)"
+      "Upper Air": {
+        t850:         "850 mb Temp (°C)",
+        h500:         "500 mb Height (dam)"
       }
     };
 
     let manifest = null;
-    let state = { model: "hrrr", region: "ohio", run: "", param: "ptype_rate", hrIdx: 0, tzOffset: -5, tzName: "EST" };
+    let state = { model: "hrrr", region: "ohio", run: "", param: "refc", hrIdx: 0, tzOffset: -6, tzName: "CST" };
 
     const el = id => document.getElementById(id);
 
@@ -232,9 +270,6 @@
       const local = new Date(validUtc.getTime() + state.tzOffset * 3600 * 1000);
       const days = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
       const hrs = local.getUTCHours();
-      if (state.tzName === "UTC") {
-        return `F${String(fxx).padStart(3,"0")} • ${days[local.getUTCDay()]} ${local.getUTCMonth()+1}/${local.getUTCDate()} ${String(hrs).padStart(2,"0")}:00 UTC`;
-      }
       const ampm = hrs >= 12 ? "PM" : "AM";
       const h12 = hrs % 12 === 0 ? 12 : hrs % 12;
       return `F${String(fxx).padStart(3,"0")} • ${days[local.getUTCDay()]} ${local.getUTCMonth()+1}/${local.getUTCDate()} ${h12}:00 ${ampm} ${state.tzName}`;
@@ -353,15 +388,7 @@
       el("mapImg").src = `images/${state.model}/${state.run}/${state.param}_${state.region}_f${String(fxx).padStart(3,"0")}.png?t=${Date.now()}`;
     }
 
-    function setTz(offset, name, activeId) {
-      state.tzOffset = offset;
-      state.tzName = name;
-      ["tzUTC", "tzCST", "tzEST"].forEach(id => {
-        el(id).classList.toggle("active", id === activeId);
-      });
-      renderViewer();
-    }
-
+    // UI Events
     el("openModelModal").onclick = () => { buildModelCards(); el("modelModal").classList.add("open"); };
     el("modelModal").onclick = e => { if (e.target.id === "modelModal") e.target.classList.remove("open"); };
     el("regionSelect").onchange = e => { state.region = e.target.value; renderViewer(); };
@@ -382,15 +409,67 @@
       renderViewer();
     };
     el("paramSearch").oninput = e => buildAccordions(e.target.value);
-    el("tzUTC").onclick = () => setTz(0, "UTC", "tzUTC");
-    el("tzCST").onclick = () => setTz(-6, "CST", "tzCST");
-    el("tzEST").onclick = () => setTz(-5, "EST", "tzEST");
+    el("tzCST").onclick = () => { state.tzOffset = -6; state.tzName = "CST"; el("tzCST").classList.add("active"); el("tzEST").classList.remove("active"); renderViewer(); };
+    el("tzEST").onclick = () => { state.tzOffset = -5; state.tzName = "EST"; el("tzEST").classList.add("active"); el("tzCST").classList.remove("active"); renderViewer(); };
 
+    // Pinch-to-zoom, Wheel zoom, Drag-to-pan, Double-tap reset
+    (function () {
+      const wrap = el("mapWrap");
+      const img = el("mapImg");
+      const resetBtn = el("resetZoomBtn");
+      let scale = 1, tx = 0, ty = 0, dragging = false, sx = 0, sy = 0, lastPinch = 0;
+
+      function apply() {
+        img.style.transform = `translate(${tx}px, ${ty}px) scale(${scale})`;
+        resetBtn.style.display = scale > 1.05 ? "block" : "none";
+      }
+      function reset() { scale = 1; tx = 0; ty = 0; apply(); }
+
+      resetBtn.addEventListener("click", reset);
+      wrap.addEventListener("dblclick", reset);
+
+      wrap.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        scale = Math.min(6, Math.max(1, scale + (e.deltaY < 0 ? 0.35 : -0.35)));
+        if (scale === 1) { tx = 0; ty = 0; }
+        apply();
+      }, { passive: false });
+
+      wrap.addEventListener("pointerdown", (e) => {
+        if (scale <= 1 || e.target === resetBtn) return;
+        dragging = true; sx = e.clientX - tx; sy = e.clientY - ty;
+        wrap.setPointerCapture(e.pointerId);
+      });
+      wrap.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        tx = e.clientX - sx; ty = e.clientY - sy; apply();
+      });
+      wrap.addEventListener("pointerup", () => dragging = false);
+
+      wrap.addEventListener("touchmove", (e) => {
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          const d = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY
+          );
+          if (lastPinch) {
+            scale = Math.min(6, Math.max(1, scale * (d / lastPinch)));
+            if (scale === 1) { tx = 0; ty = 0; }
+            apply();
+          }
+          lastPinch = d;
+        }
+      }, { passive: false });
+      wrap.addEventListener("touchend", () => lastPinch = 0);
+    })();
+
+    // Load manifest
     fetch(`manifest.json?t=${Date.now()}`)
       .then(r => r.json())
       .then(data => {
         manifest = data;
-        const firstModel = ["hrrr", "rrfs", "gfs"].find(m => manifest.models?.[m]) || Object.keys(manifest.models)[0];
+        const firstModel = Object.keys(manifest.models)[0] || "hrrr";
         state.model = firstModel;
         syncRuns();
       })
